@@ -349,7 +349,60 @@ def _ceil_capped_x100(dose_mg: float, weight_kg: float, cap_mg_per_kg: float, ad
     return max(by_weight, int(scaled.to_integral_value(rounding=ROUND_CEILING)))
 
 
-_DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen"})
+_DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen", "cetirizine", "levocetirizine"})
+
+# Fallback copy of pk_engine/antihistamines.py (REQ-17): (min_months, max_months_excl,
+# single_max_mg, max_24h_mg, min_gap_hours). Keep in step with that module and policies.cedar.
+_ANTIHISTAMINE_BANDS: dict[str, tuple[tuple[int, int, float, float, int], ...]] = {
+    "cetirizine": ((24, 72, 2.5, 5.0, 12), (72, 144, 5.0, 10.0, 12), (144, 217, 10.0, 10.0, 24)),
+    "levocetirizine": ((24, 72, 1.25, 1.25, 24), (72, 144, 2.5, 2.5, 24), (144, 217, 5.0, 5.0, 24)),
+}
+_ANTIHISTAMINE_PREFIX = {"cetirizine": "cet", "levocetirizine": "lcet"}
+
+
+def antihistamine_min_gap_seconds(ingredient: str, age_months: int | None) -> int:
+    """Label minimum gap for cetirizine/levocetirizine at this age; 24 h when the age is unknown."""
+    if age_months is None:
+        return 24 * 3600
+    band = next((b for b in _ANTIHISTAMINE_BANDS[ingredient] if b[0] <= int(age_months) < b[1]), None)
+    return (band[4] if band else 24) * 3600
+
+
+def _fallback_antihistamine_context(
+    age_months: int, proposed: dict[str, float], prior: list[tuple[int, dict[str, Any]]], now: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    context: dict[str, Any] = {}
+    summary: dict[str, Any] = {}
+    for name, prefix in _ANTIHISTAMINE_PREFIX.items():
+        dose = float(proposed.get(name) or 0.0)
+        total = 0.0
+        last: int | None = None
+        for ts, ing_map in prior:
+            amount = float(ing_map.get(name) or 0.0)
+            if amount > 0:
+                total += amount
+                last = ts if last is None or ts > last else last
+        hours_x10 = _floor_hours_x10(max(0, now - last)) if last is not None else 240
+
+        def x100(mg: float) -> int:
+            return int((Decimal(str(mg)) * 100).to_integral_value(rounding=ROUND_CEILING)) if mg > 0 else 0
+
+        context[f"{prefix}_single_mg_x100"] = x100(dose)
+        context[f"{prefix}_24h_projected_mg_x100"] = x100(total + dose)
+        context[f"has_prior_{prefix}_dose"] = last is not None
+        context[f"hours_since_last_{prefix}_x10"] = hours_x10
+        if dose > 0 or last is not None:
+            band = next((b for b in _ANTIHISTAMINE_BANDS[name] if b[0] <= age_months < b[1]), None)
+            summary[name] = {
+                "singleMg": dose,
+                "projected24hMg": total + dose,
+                "singleMaxMg": band[2] if band else None,
+                "max24hMg": band[3] if band else None,
+                "minGapHours": band[4] if band else None,
+                "hoursSinceLast": hours_x10 / 10.0 if last is not None else None,
+                "notBelowAgeMonths": 24,
+            }
+    return context, summary
 
 
 def _floor_hours_x10(elapsed_seconds: float) -> int:
@@ -381,11 +434,15 @@ def _fallback_compute_pk_and_context(
 
     proposed_pcm_mg = 0.0
     proposed_ibu_mg = 0.0
+    proposed_ah: dict[str, float] = {}
+    prior_ah: list[tuple[int, dict[str, Any]]] = []
     unchecked: list[str] = []
     for ing in proposed_ingredients:
         name = str(ing.get("name") or "")
         dose_mg = float(ing.get("proposedDoseMg") or 0.0)
-        if name == "paracetamol":
+        if name in _ANTIHISTAMINE_PREFIX:
+            proposed_ah[name] = proposed_ah.get(name, 0.0) + dose_mg
+        elif name == "paracetamol":
             proposed_pcm_mg += dose_mg
         elif name == "ibuprofen":
             proposed_ibu_mg += dose_mg
@@ -410,6 +467,7 @@ def _fallback_compute_pk_and_context(
         if ts_epoch is None or ts_epoch < cutoff or ts_epoch > now + 60:
             continue
         ing_map = d.get("ingredientsMg") or {}
+        prior_ah.append((int(ts_epoch), ing_map))
         pcm_val = float(ing_map.get("paracetamol") or 0.0)
         ibu_val = float(ing_map.get("ibuprofen") or 0.0)
         prior_pcm_24h_mg += pcm_val
@@ -439,6 +497,8 @@ def _fallback_compute_pk_and_context(
     ibu_single_x100 = _ceil_capped_x100(proposed_ibu_mg, child_weight_kg, 10, 400)
     ibu_24h_x100 = _ceil_capped_x100(prior_ibu_24h_mg + proposed_ibu_mg, child_weight_kg, 30, 1200)
 
+    ah_context, ah_summary = _fallback_antihistamine_context(int(child_age_months), proposed_ah, prior_ah, now)
+
     is_split_tablet = (
         proposed_unit == "tablet" and not math.isclose(float(proposed_amount) % 1.0, 0.0, abs_tol=1e-6)
     )
@@ -461,6 +521,7 @@ def _fallback_compute_pk_and_context(
         "is_split_tablet": bool(is_split_tablet),
         "is_non_splittable": bool(is_non_splittable),
         "duplicate_window_active": bool(duplicate_window_active),
+        **ah_context,
     }
 
     jsonschema.validate(instance=cedar_context, schema=load_pk_context_schema())
@@ -479,6 +540,7 @@ def _fallback_compute_pk_and_context(
         "ibu24hCapMgPerKg": 30.0,
         "hoursSinceLastIbu": ibu_hours_float,
         "uncheckedIngredients": sorted(set(unchecked)),
+        "antihistamines": ah_summary,
         "cedarContext": cedar_context,
     }
     return {"pkSummary": pk_summary, "cedarContext": cedar_context}
@@ -628,6 +690,40 @@ when { context.has_unchecked_ingredient == true };
 @id("forbid_under_3m_doctor_required")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when { context.child_age_months < 3 };
+
+@id("forbid_antihistamine_under_2y")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { (context.cet_single_mg_x100 > 0 || context.lcet_single_mg_x100 > 0) && context.child_age_months < 24 };
+
+@id("forbid_antihistamine_single_dose_exceeded")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.child_age_months < 72 && (context.cet_single_mg_x100 > 250 || context.lcet_single_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_single_mg_x100 > 500 || context.lcet_single_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 && (context.cet_single_mg_x100 > 1000 || context.lcet_single_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_24h_exceeded")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.child_age_months < 72 &&
+   (context.cet_24h_projected_mg_x100 > 500 || context.lcet_24h_projected_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_min_interval")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.cet_single_mg_x100 > 0 && context.has_prior_cet_dose == true &&
+   ((context.child_age_months < 144 && context.hours_since_last_cet_x10 < 120) ||
+    (context.child_age_months >= 144 && context.hours_since_last_cet_x10 < 240))) ||
+  (context.lcet_single_mg_x100 > 0 && context.has_prior_lcet_dose == true &&
+   context.hours_since_last_lcet_x10 < 240)
+};
 """.strip()
 
 POLICY_TO_REASON: dict[str, str] = {
@@ -642,6 +738,10 @@ POLICY_TO_REASON: dict[str, str] = {
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
     "forbid_unchecked_ingredient": "NO_DOSE_RULE",
+    "forbid_antihistamine_under_2y": "ANTIHISTAMINE_UNDER_2Y",
+    "forbid_antihistamine_single_dose_exceeded": "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED",
+    "forbid_antihistamine_24h_exceeded": "ANTIHISTAMINE_24H_LIMIT",
+    "forbid_antihistamine_min_interval": "ANTIHISTAMINE_MIN_INTERVAL",
 }
 
 

@@ -219,7 +219,7 @@ def test_req02_req03_ibuprofen_boundaries_and_most_recent_pcm_interval() -> None
 def test_req14_ingredient_without_dose_rule_is_flagged_unchecked() -> None:
     for proposed in (
         {"mefenamic_acid": 100.0},
-        {"cetirizine": 5.0},
+        {"chlorpheniramine": 2.0},
         {"paracetamol": 125.0, "chlorpheniramine": 2.0, "phenylephrine": 5.0},
     ):
         result = compute_pk_and_context(

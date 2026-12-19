@@ -115,9 +115,9 @@
 - **Verification:** `pytest services/ledger` cabinet persistence tests + `pytest services/agent` cabinet hazard API tests + PWA render build.
 
 ### REQ-14 — No Pass Without a Dose Rule
-- **REQ-14.1:** WHEN a proposed dose contains any ingredient with a non-zero amount that has no dose rule in the PK engine (anything other than paracetamol and ibuprofen, e.g. mefenamic acid, cetirizine, chlorpheniramine, phenylephrine), THE PK engine SHALL set `context.has_unchecked_ingredient = true` and list it in `pkSummary.uncheckedIngredients`.
+- **REQ-14.1:** WHEN a proposed dose contains any ingredient with a non-zero amount that has no dose rule in the PK engine (anything other than paracetamol, ibuprofen, cetirizine and levocetirizine, e.g. mefenamic acid, chlorpheniramine, phenylephrine), THE PK engine SHALL set `context.has_unchecked_ingredient = true` and list it in `pkSummary.uncheckedIngredients`.
 - **REQ-14.2:** WHEN `context.has_unchecked_ingredient == true`, THE SYSTEM SHALL return `DENY` with reason code `NO_DOSE_RULE` and matched Cedar policy `forbid_unchecked_ingredient`, and the PWA SHALL show "Not checked — ask a pharmacist", never a pass.
-- **Verification:** Rust `cedar-policy-symcc` Theorem `T11_unchecked_ingredient_never_permitted` + `pytest` (Meftal-P, cetirizine, CPM+PE at 60 months) + `web/` test.
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T11_unchecked_ingredient_never_permitted` + `pytest` (Meftal-P, chlorpheniramine, CPM+PE at 60 months) + `web/` test.
 
 ### REQ-15 — Parent Sign-In and Family Separation
 - **REQ-15.1:** WHEN the stack is deployed, THE API SHALL require a Cognito-signed ID token (`Authorization: Bearer`) on every route except `GET /v1/health` and `GET /v1/catalog`, and SHALL return `401 UNAUTHENTICATED` without one.
@@ -133,6 +133,14 @@
 - **REQ-16.4:** THE notification SHALL only say that the reminder is due and that the app checks the dose again. It SHALL NOT tell the parent to give the dose. The VAPID private key SHALL live only in an SSM SecureString created by the operator, never in code or the template.
 - **REQ-16.5:** THE PWA SHALL offer "Turn on phone notifications" only when signed in to the live API. On iPhone it SHALL explain that the app must be added to the Home Screen first. The service worker SHALL NOT cache pages or API answers.
 - **Verification:** `pytest` `test_push_reminders.py` (schedule on moto, skip when resolved, dead phones removed, real `aes128gcm` round trip) + CDK jest (schedule group, invoke-only role, no key in template) + `web/` `push.test.ts`.
+
+### REQ-17 — Cetirizine and Levocetirizine Label Limits
+Antihistamines are dosed by age band, not weight. Limits come only from product labels; where the US and UK/EU labels differ, the stricter value is used. Sources: US Children's Zyrtec Drug Facts (FDA NDA 022155); UK SmPC cetirizine 1 mg/mL oral solution (eMC); UK SmPC Xyzal 0.5 mg/mL oral solution (eMC); US levocetirizine prescribing information (DailyMed).
+- **REQ-17.1:** WHEN a dose contains cetirizine or levocetirizine AND `child_age_months < 24`, THE SYSTEM SHALL return `DENY` with `ANTIHISTAMINE_UNDER_2Y` ("ask a doctor"); both labels say not under 2 years without a doctor.
+- **REQ-17.2:** THE SYSTEM SHALL return `DENY` with `ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED` WHEN a single dose is above: cetirizine 2.5 mg (24–71 months), 5 mg (72–143 months), 10 mg (144+ months); levocetirizine 1.25 mg, 2.5 mg, 5 mg for the same bands.
+- **REQ-17.3:** THE SYSTEM SHALL return `DENY` with `ANTIHISTAMINE_24H_LIMIT` WHEN the rolling 24 h total would be above: cetirizine 5 mg (24–71 months), 10 mg (72+ months); levocetirizine 1.25 mg, 2.5 mg, 5 mg by band.
+- **REQ-17.4:** THE SYSTEM SHALL return `DENY` with `ANTIHISTAMINE_MIN_INTERVAL` WHEN a cetirizine dose is less than 12 h after the last one under 144 months (24 h from 144 months, once daily), or a levocetirizine dose is less than 24 h after the last one. Reminders and "next eligible" times use the same gaps.
+- **Verification:** Rust `cedar-policy-symcc` Theorems `T12`–`T15` + `pytest` `test_antihistamine_rules.py` (every band edge, twice-daily cetirizine, once-daily levocetirizine) + `web/` simulator test.
 
 ---
 
@@ -156,3 +164,4 @@
 | `REQ-14` | `forbid_unchecked_ingredient` | `symcc::T11` + `pytest` | P2 |
 | `REQ-15` | `parentJwt` security scheme + `HttpUserPoolAuthorizer` + `FAMILY#/MEMBER#` items | `pytest` + CDK jest + `vitest` | P1 |
 | `REQ-16` | EventBridge Scheduler `matragate-reminders` + `MatraGatePushSenderFunction` + `PUSHSUB#` items + `public/sw.js` | `pytest` + CDK jest + `vitest` | P1/P3 |
+| `REQ-17` | `forbid_antihistamine_*` (4 policies) + `pk_engine/antihistamines.py` | `symcc::T12`–`T15` + `pytest` + `vitest` | P2 |

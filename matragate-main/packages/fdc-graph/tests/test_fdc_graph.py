@@ -44,7 +44,7 @@ def test_catalog_validates_against_frozen_schema() -> None:
     jsonschema.validate(instance=catalog, schema=schema)
 
     assert set(catalog["saltAliases"].keys()) == set(ALL_13_SALTS)
-    assert len(catalog["products"]) == 13
+    assert len(catalog["products"]) == 16
 
 
 @pytest.mark.parametrize(

@@ -122,3 +122,57 @@ forbid(
 ) when {
   context.has_unchecked_ingredient == true
 };
+
+// REQ-17: cetirizine and levocetirizine, age-banded limits from product labels (stricter of the
+// US and UK/EU labels where they differ; see packages/pk-engine/pk_engine/antihistamines.py).
+// Both labels say not under 2 years without a doctor.
+@id("forbid_antihistamine_under_2y")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  (context.cet_single_mg_x100 > 0 || context.lcet_single_mg_x100 > 0) &&
+  context.child_age_months < 24
+};
+
+@id("forbid_antihistamine_single_dose_exceeded")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  (context.child_age_months < 72 &&
+   (context.cet_single_mg_x100 > 250 || context.lcet_single_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_single_mg_x100 > 500 || context.lcet_single_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 &&
+   (context.cet_single_mg_x100 > 1000 || context.lcet_single_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_24h_exceeded")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  (context.child_age_months < 72 &&
+   (context.cet_24h_projected_mg_x100 > 500 || context.lcet_24h_projected_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_min_interval")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  (context.cet_single_mg_x100 > 0 && context.has_prior_cet_dose == true &&
+   ((context.child_age_months < 144 && context.hours_since_last_cet_x10 < 120) ||
+    (context.child_age_months >= 144 && context.hours_since_last_cet_x10 < 240))) ||
+  (context.lcet_single_mg_x100 > 0 && context.has_prior_lcet_dose == true &&
+   context.hours_since_last_lcet_x10 < 240)
+};

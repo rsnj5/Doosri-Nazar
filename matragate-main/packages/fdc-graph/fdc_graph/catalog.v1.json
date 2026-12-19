@@ -424,6 +424,78 @@
           "mgPerMl": 1
         }
       ]
+    },
+    {
+      "id": "levocetirizine_syrup_2_5",
+      "displayName": "Levocetirizine Syrup (2.5 mg/5 mL)",
+      "aliases": [
+        "levocetirizine syrup",
+        "levocet syrup",
+        "xyzal syrup",
+        "xyzal oral solution",
+        "teczine syrup"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "regulatoryRef": null,
+      "restrictedUnderMonths": 24,
+      "ingredients": [
+        {
+          "name": "levocetirizine",
+          "mgPerMl": 0.5
+        }
+      ]
+    },
+    {
+      "id": "cetirizine_10_tablet",
+      "displayName": "Cetirizine 10 mg Tablet",
+      "aliases": [
+        "cetirizine 10",
+        "cetirizine tablet",
+        "cetzine 10",
+        "cetzine tablet",
+        "okacet tablet",
+        "alerid tablet",
+        "zyrtec tablet"
+      ],
+      "formulation": "tablet",
+      "adultFormulation": true,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "regulatoryRef": null,
+      "restrictedUnderMonths": 144,
+      "ingredients": [
+        {
+          "name": "cetirizine",
+          "mgPerTablet": 10
+        }
+      ]
+    },
+    {
+      "id": "levocetirizine_5_tablet",
+      "displayName": "Levocetirizine 5 mg Tablet",
+      "aliases": [
+        "levocetirizine 5",
+        "levocetirizine tablet",
+        "levocet tablet",
+        "levocet 5",
+        "xyzal tablet",
+        "teczine tablet"
+      ],
+      "formulation": "tablet",
+      "adultFormulation": true,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "regulatoryRef": null,
+      "restrictedUnderMonths": 144,
+      "ingredients": [
+        {
+          "name": "levocetirizine",
+          "mgPerTablet": 5
+        }
+      ]
     }
   ]
 }

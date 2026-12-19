@@ -23,9 +23,9 @@ describe("MATRAGATE 2 AM PWA", () => {
       expect(screen.getByText("UNDER_4_RESTRICTED_ITEM_ON_SHELF")).toBeInTheDocument();
     });
 
-    // AWS Live Proof HUD displays region, SymCC 14/14, and simulator mode badge
+    // AWS Live Proof HUD displays region, SymCC 18/18, and simulator mode badge
     expect(screen.getByText("AWS Live Proof HUD")).toBeInTheDocument();
-    expect(screen.getAllByText(/SymCC Formal Proofs: 14\/14 Verified/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/SymCC Formal Proofs: 18\/18 Verified/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText("LOCAL SIMULATOR").length).toBeGreaterThan(0);
     expect(screen.getByText("ap-south-1")).toBeInTheDocument();
   });
@@ -133,7 +133,7 @@ describe("MATRAGATE 2 AM PWA", () => {
       familyId: "fam-home",
       childId: "aarav",
       caregiverId: "Mom",
-      confirmedProductId: "cetirizine_syrup_5",
+      confirmedProductId: "meftal_p_suspension",
       proposedAmount: 2.5,
       proposedUnit: "ml",
       language: "en",
@@ -142,7 +142,30 @@ describe("MATRAGATE 2 AM PWA", () => {
     if (!res.ok) return;
     expect(res.data.verdict).toBe("DENY");
     expect(res.data.reasonCodes).toContain("NO_DOSE_RULE");
-    expect(res.data.pkSummary.uncheckedIngredients).toContain("cetirizine");
+    expect(res.data.pkSummary.uncheckedIngredients).toContain("mefenamic_acid");
+  });
+
+  it("cetirizine is checked against the label limit for the child's age (REQ-17)", async () => {
+    const base = {
+      familyId: "fam-cet",
+      childId: "aarav",
+      caregiverId: "Mom" as const,
+      confirmedProductId: "cetirizine_syrup_5",
+      proposedUnit: "ml" as const,
+      language: "en" as const,
+    };
+    const tooMuch = await localSimulator.evaluateDose({ ...base, proposedAmount: 5 });
+    expect(tooMuch.ok).toBe(true);
+    if (!tooMuch.ok) return;
+    expect(tooMuch.data.verdict).toBe("DENY");
+    expect(tooMuch.data.reasonCodes).toContain("ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED");
+    expect(tooMuch.data.explanationText).toContain("2.5 mg per dose");
+
+    const ok = await localSimulator.evaluateDose({ ...base, proposedAmount: 2.5 });
+    expect(ok.ok).toBe(true);
+    if (!ok.ok) return;
+    expect(ok.data.verdict).toBe("ALLOW");
+    expect(ok.data.pkSummary.antihistamines?.cetirizine.max24hMg).toBe(5);
   });
 
   it("manual cabinet add is labelled unverified; verified scan adds as label; stock drops after a logged dose", async () => {

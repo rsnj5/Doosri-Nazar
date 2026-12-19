@@ -20,7 +20,11 @@ export type ReasonCode =
   | "UNSAFE_TABLET_SPLIT"
   | "KILL_SWITCH_ACTIVE"
   | "DUPLICATE_CAREGIVER_WINDOW"
-  | "NO_DOSE_RULE";
+  | "NO_DOSE_RULE"
+  | "ANTIHISTAMINE_UNDER_2Y"
+  | "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED"
+  | "ANTIHISTAMINE_24H_LIMIT"
+  | "ANTIHISTAMINE_MIN_INTERVAL";
 
 export type HazardCode =
   | "CONCENTRATION_MIXUP_RISK"
@@ -156,6 +160,25 @@ export interface DoseCheckContext {
   is_split_tablet: boolean;
   is_non_splittable: boolean;
   duplicate_window_active: boolean;
+  cet_single_mg_x100: number;
+  cet_24h_projected_mg_x100: number;
+  has_prior_cet_dose: boolean;
+  hours_since_last_cet_x10: number;
+  lcet_single_mg_x100: number;
+  lcet_24h_projected_mg_x100: number;
+  has_prior_lcet_dose: boolean;
+  hours_since_last_lcet_x10: number;
+}
+
+/** Cetirizine/levocetirizine check by age band from product labels (REQ-17). Null limits: under 2 years. */
+export interface AntihistamineSummary {
+  singleMg: number;
+  projected24hMg: number;
+  singleMaxMg: number | null;
+  max24hMg: number | null;
+  minGapHours: number | null;
+  hoursSinceLast: number | null;
+  notBelowAgeMonths: number;
 }
 
 export interface PkSummary {
@@ -172,6 +195,7 @@ export interface PkSummary {
   ibu24hCapMgPerKg: number;
   hoursSinceLastIbu: number | null;
   uncheckedIngredients: string[];
+  antihistamines?: Record<string, AntihistamineSummary>;
   cedarContext: DoseCheckContext;
 }
 

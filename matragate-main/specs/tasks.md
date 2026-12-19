@@ -54,4 +54,5 @@
 - [x] **T4.5 `[P3]`** PWA: family ID from the link (`?family=`), "Share with your partner", 5 s polling plus refresh on focus.
 - [x] **T4.6 `[P1]`** Parent sign-in (Cognito) + family membership + one-time invites; API checks membership on every family route (`REQ-15`).
 - [x] **T4.7 `[P1]`** Reminder push notifications: one-time EventBridge Scheduler schedule per reminder, push sender Lambda (Web Push/VAPID), service worker and "Turn on phone notifications" (`REQ-16`).
+- [x] **T4.8 `[P2]`** Cetirizine and levocetirizine age-band label limits: PK engine fields, 4 Cedar forbids, SymCC T12–T15, catalog syrups/tablets (`REQ-17`).
 

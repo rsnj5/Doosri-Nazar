@@ -57,6 +57,10 @@ POLICY_TO_REASON_CODE: dict[str, str] = {
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
     "forbid_unchecked_ingredient": "NO_DOSE_RULE",
+    "forbid_antihistamine_under_2y": "ANTIHISTAMINE_UNDER_2Y",
+    "forbid_antihistamine_single_dose_exceeded": "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED",
+    "forbid_antihistamine_24h_exceeded": "ANTIHISTAMINE_24H_LIMIT",
+    "forbid_antihistamine_min_interval": "ANTIHISTAMINE_MIN_INTERVAL",
 }
 
 

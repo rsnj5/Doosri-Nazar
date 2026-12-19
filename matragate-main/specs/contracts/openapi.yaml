@@ -862,6 +862,29 @@ components:
           description: Active ingredients with no MATRAGATE dose rule. Non-empty means NO_DOSE_RULE ("Not checked — ask a pharmacist").
           items:
             type: string
+        antihistamines:
+          type: object
+          description: >
+            Cetirizine/levocetirizine checks (REQ-17), keyed by ingredient. Limits are by age band
+            from product labels; null limits mean under 2 years (ask a doctor).
+          additionalProperties:
+            type: object
+            required: [singleMg, projected24hMg, singleMaxMg, max24hMg, minGapHours, hoursSinceLast]
+            properties:
+              singleMg:
+                type: number
+              projected24hMg:
+                type: number
+              singleMaxMg:
+                type: ["number", "null"]
+              max24hMg:
+                type: ["number", "null"]
+              minGapHours:
+                type: ["integer", "null"]
+              hoursSinceLast:
+                type: ["number", "null"]
+              notBelowAgeMonths:
+                type: integer
         cedarContext:
           type: object
           description: Exact payload conforming to specs/contracts/pk-context.schema.json
@@ -923,6 +946,10 @@ components:
               - KILL_SWITCH_ACTIVE
               - DUPLICATE_CAREGIVER_WINDOW
               - NO_DOSE_RULE
+              - ANTIHISTAMINE_UNDER_2Y
+              - ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED
+              - ANTIHISTAMINE_24H_LIMIT
+              - ANTIHISTAMINE_MIN_INTERVAL
         cedarPoliciesTriggered:
           type: array
           items:

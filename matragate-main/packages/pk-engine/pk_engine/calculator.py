@@ -6,6 +6,8 @@ from datetime import datetime
 from decimal import Decimal, ROUND_CEILING, localcontext
 from typing import Any
 
+from .antihistamines import ANTIHISTAMINES, antihistamine_context
+
 PCM_SINGLE_CAP_MG_PER_KG = 15.0
 PCM_24H_CAP_MG_PER_KG = 60.0
 IBU_SINGLE_CAP_MG_PER_KG = 10.0
@@ -26,7 +28,7 @@ IBU_ADULT_MAX_24H_MG = 1200
 
 # Only these ingredients have dose rules. Any other active ingredient in a proposed dose is
 # reported as "not checked" and the dose is refused (never passed silently).
-DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen"})
+DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen"}) | ANTIHISTAMINES
 
 
 def _to_decimal(value: float | int | str | Decimal) -> Decimal:
@@ -144,12 +146,16 @@ def compute_pk_and_context(
     prior_ibu_mg = Decimal("0")
     last_pcm_epoch: int | None = None
     last_ibu_epoch: int | None = None
+    antihistamine_prior: list[tuple[int, dict[str, Decimal]]] = []
 
     for dose in prior_24h_doses or []:
         ts = _parse_dose_epoch_sec(dose)
         if not (window_start <= ts <= now_sec):
             continue
         ing_map = dose.get("ingredientsMg") or {}
+        antihistamine_prior.append(
+            (ts, {name: _extract_ingredient_mg(ing_map, name) for name in ANTIHISTAMINES})
+        )
         dose_pcm = _extract_ingredient_mg(ing_map, "paracetamol")
         dose_ibu = _extract_ingredient_mg(ing_map, "ibuprofen")
 
@@ -184,6 +190,13 @@ def compute_pk_and_context(
         str(name).strip().lower()
         for name, amount in (proposed_ingredients_mg or {}).items()
         if _to_decimal(amount) > 0 and str(name).strip().lower() not in DOSE_RULED_INGREDIENTS
+    )
+
+    ah_context, ah_summary = antihistamine_context(
+        age_months,
+        {name: _extract_ingredient_mg(proposed_ingredients_mg or {}, name) for name in ANTIHISTAMINES},
+        antihistamine_prior,
+        now_sec,
     )
 
     has_prior_pcm_dose = last_pcm_epoch is not None
@@ -221,6 +234,7 @@ def compute_pk_and_context(
         "is_split_tablet": bool(is_split_tablet),
         "is_non_splittable": bool(is_non_splittable),
         "duplicate_window_active": bool(duplicate_window_active),
+        **ah_context,
     }
 
     pk_summary: dict[str, Any] = {
@@ -237,6 +251,7 @@ def compute_pk_and_context(
         "ibu24hCapMgPerKg": IBU_24H_CAP_MG_PER_KG,
         "hoursSinceLastIbu": hours_since_last_ibu,
         "uncheckedIngredients": unchecked_ingredients,
+        "antihistamines": ah_summary,
         "cedarContext": cedar_context,
     }
 

@@ -1,5 +1,6 @@
 import catalogJson from "../../packages/fdc-graph/fdc_graph/catalog.v1.json";
 import type {
+  AntihistamineSummary,
   CabinetAddRequest,
   CabinetHazard,
   CabinetItem,
@@ -187,7 +188,26 @@ interface RawCatalogProduct {
 const CATALOG: RawCatalogProduct[] = (catalogJson as unknown as { products: RawCatalogProduct[] }).products;
 
 /** Ingredients the PK engine has dose rules for; anything else is "Not checked". */
-const DOSE_RULED_INGREDIENTS = new Set(["paracetamol", "ibuprofen"]);
+// Cetirizine/levocetirizine label limits by age band (REQ-17). Mirrors
+// packages/pk-engine/pk_engine/antihistamines.py and policies.cedar; stricter of US and UK/EU labels.
+// [minMonths, maxMonthsExclusive, singleMaxMg, max24hMg, minGapHours]
+const ANTIHISTAMINE_BANDS: Record<string, [number, number, number, number, number][]> = {
+  cetirizine: [
+    [24, 72, 2.5, 5, 12],
+    [72, 144, 5, 10, 12],
+    [144, 217, 10, 10, 24],
+  ],
+  levocetirizine: [
+    [24, 72, 1.25, 1.25, 24],
+    [72, 144, 2.5, 2.5, 24],
+    [144, 217, 5, 5, 24],
+  ],
+};
+const antihistamineBand = (name: string, ageMonths: number) =>
+  ANTIHISTAMINE_BANDS[name]?.find(([lo, hi]) => lo <= ageMonths && ageMonths < hi) ?? null;
+const antihistamineGapHours = (name: string, ageMonths: number) => antihistamineBand(name, ageMonths)?.[4] ?? 24;
+const mgX100 = (mg: number) => (mg > 0 ? Math.ceil(Math.round(mg * 1e6) / 1e4) : 0);
+const DOSE_RULED_INGREDIENTS = new Set(["paracetamol", "ibuprofen", "cetirizine", "levocetirizine"]);
 const MIN_INTERVAL_HOURS: Record<string, number> = { paracetamol: 4, ibuprofen: 6 };
 const ADULT_MAX_SINGLE_MG: Record<string, number> = { paracetamol: 1000, ibuprofen: 400 };
 const ADULT_MAX_DAILY_MG: Record<string, number> = { paracetamol: 4000, ibuprofen: 1200 };
@@ -605,9 +625,14 @@ export class LocalMatraGateSimulator {
     return { ...updated };
   }
 
-  private nextEligibleAt(doses: DoseRecord[]): Record<string, string | null> {
+  private nextEligibleAt(doses: DoseRecord[], ageMonths: number): Record<string, string | null> {
     const out: Record<string, string | null> = {};
-    for (const [ingredient, hours] of Object.entries(MIN_INTERVAL_HOURS)) {
+    const gaps: Record<string, number> = {
+      ...MIN_INTERVAL_HOURS,
+      cetirizine: antihistamineGapHours("cetirizine", ageMonths),
+      levocetirizine: antihistamineGapHours("levocetirizine", ageMonths),
+    };
+    for (const [ingredient, hours] of Object.entries(gaps)) {
       const last = doses
         .filter((d) => (d.ingredientsMg[ingredient] ?? 0) > 0)
         .map((d) => Date.parse(d.timestamp))
@@ -655,7 +680,7 @@ export class LocalMatraGateSimulator {
       rolling24hMgPerKg,
       doses,
       reminders,
-      nextEligibleAt: this.nextEligibleAt(doses),
+      nextEligibleAt: this.nextEligibleAt(doses, child.ageMonths),
     };
   }
 
@@ -1035,6 +1060,34 @@ export class LocalMatraGateSimulator {
     const pcmHoursX10 = hoursSince("paracetamol");
     const ibuHoursX10 = hoursSince("ibuprofen");
 
+    const age = child.ageMonths;
+    const ahContext = {} as Record<string, number | boolean>;
+    const antihistamines: Record<string, AntihistamineSummary> = {};
+    for (const [name, prefix] of [
+      ["cetirizine", "cet"],
+      ["levocetirizine", "lcet"],
+    ] as const) {
+      const proposed = doseOf(name);
+      const prior = ledger.rolling24hMg[name] ?? 0;
+      const hoursX10 = hoursSince(name);
+      ahContext[`${prefix}_single_mg_x100`] = mgX100(proposed);
+      ahContext[`${prefix}_24h_projected_mg_x100`] = mgX100(prior + proposed);
+      ahContext[`has_prior_${prefix}_dose`] = hoursX10 !== null;
+      ahContext[`hours_since_last_${prefix}_x10`] = hoursX10 ?? 240;
+      if (proposed > 0 || hoursX10 !== null) {
+        const band = antihistamineBand(name, age);
+        antihistamines[name] = {
+          singleMg: proposed,
+          projected24hMg: Number((prior + proposed).toFixed(2)),
+          singleMaxMg: band ? band[2] : null,
+          max24hMg: band ? band[3] : null,
+          minGapHours: band ? band[4] : null,
+          hoursSinceLast: hoursX10 === null ? null : hoursX10 / 10,
+          notBelowAgeMonths: 24,
+        };
+      }
+    }
+
     const uncheckedIngredients = extraction.ingredients
       .filter((i) => i.proposedDoseMg > 0 && !DOSE_RULED_INGREDIENTS.has(i.name))
       .map((i) => i.name);
@@ -1061,6 +1114,17 @@ export class LocalMatraGateSimulator {
       is_split_tablet: isSplitTablet,
       is_non_splittable: known.isNonSplittable,
       duplicate_window_active: duplicateWindow,
+      ...(ahContext as Pick<
+        DoseCheckContext,
+        | "cet_single_mg_x100"
+        | "cet_24h_projected_mg_x100"
+        | "has_prior_cet_dose"
+        | "hours_since_last_cet_x10"
+        | "lcet_single_mg_x100"
+        | "lcet_24h_projected_mg_x100"
+        | "has_prior_lcet_dose"
+        | "hours_since_last_lcet_x10"
+      >),
     };
 
     const reasonCodes: ReasonCode[] = [];
@@ -1093,6 +1157,24 @@ export class LocalMatraGateSimulator {
     }
     if (c.duplicate_window_active) deny("DUPLICATE_CAREGIVER_WINDOW", "forbid_duplicate_caregiver_window");
     if (c.has_unchecked_ingredient) deny("NO_DOSE_RULE", "forbid_unchecked_ingredient");
+    const ageM = c.child_age_months;
+    if ((c.cet_single_mg_x100 > 0 || c.lcet_single_mg_x100 > 0) && ageM < 24) {
+      deny("ANTIHISTAMINE_UNDER_2Y", "forbid_antihistamine_under_2y");
+    }
+    const [cetSingle, lcetSingle, cet24, lcet24] =
+      ageM < 72 ? [250, 125, 500, 125] : ageM < 144 ? [500, 250, 1000, 250] : [1000, 500, 1000, 500];
+    if (c.cet_single_mg_x100 > cetSingle || c.lcet_single_mg_x100 > lcetSingle) {
+      deny("ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED", "forbid_antihistamine_single_dose_exceeded");
+    }
+    if (c.cet_24h_projected_mg_x100 > cet24 || c.lcet_24h_projected_mg_x100 > lcet24) {
+      deny("ANTIHISTAMINE_24H_LIMIT", "forbid_antihistamine_24h_exceeded");
+    }
+    if (
+      (c.cet_single_mg_x100 > 0 && c.has_prior_cet_dose && c.hours_since_last_cet_x10 < (ageM < 144 ? 120 : 240)) ||
+      (c.lcet_single_mg_x100 > 0 && c.has_prior_lcet_dose && c.hours_since_last_lcet_x10 < 240)
+    ) {
+      deny("ANTIHISTAMINE_MIN_INTERVAL", "forbid_antihistamine_min_interval");
+    }
 
     const verdict: "ALLOW" | "DENY" = reasonCodes.length === 0 ? "ALLOW" : "DENY";
     if (verdict === "ALLOW") {
@@ -1139,6 +1221,7 @@ export class LocalMatraGateSimulator {
       ibuSingle,
       ibu24h,
       unchecked: uncheckedIngredients,
+      antihistamines,
     });
 
     return {
@@ -1162,6 +1245,7 @@ export class LocalMatraGateSimulator {
           ibu24hCapMgPerKg: IBU_DAILY_CAP,
           hoursSinceLastIbu: ibuHoursX10 === null ? null : Number((ibuHoursX10 / 10).toFixed(1)),
           uncheckedIngredients,
+          antihistamines,
           cedarContext,
         },
         explanationText,
@@ -1283,6 +1367,7 @@ interface ExplanationFacts {
   ibuSingle: number;
   ibu24h: number;
   unchecked: string[];
+  antihistamines: Record<string, AntihistamineSummary>;
 }
 
 function buildSimExplanation(
@@ -1293,8 +1378,14 @@ function buildSimExplanation(
 ): string {
   const usesIbu = f.ibuSingle > 0;
   const unchecked = f.unchecked.map((n) => n.replace(/_/g, " ")).join(", ");
+  const ahEntry = Object.entries(f.antihistamines).find(([, v]) => v.singleMg > 0);
+  const [ahName, ah] = ahEntry ?? ["", null];
+  const ahOnly = ah !== null && f.pcmSingle <= 0 && f.ibuSingle <= 0;
   if (language === "hi") {
     const disc = "यह केवल सुरक्षा जांच है, चिकित्सा सलाह नहीं। कृपया डॉक्टर या फार्मासिस्ट से पुष्टि करें।";
+    if (verdict === "ALLOW" && ahOnly && ah) {
+      return `सुरक्षा जांच अनुमति (ALLOW): ${f.brandName} में ${ah.singleMg} mg ${ahName} है, जो इस उम्र के लिए लेबल की सीमा (${ah.singleMaxMg} mg प्रति खुराक, 24 घंटे में ${ah.max24hMg} mg) के भीतर है। ${disc}`;
+    }
     if (verdict === "ALLOW") {
       return usesIbu
         ? `सुरक्षा जांच अनुमति (ALLOW): ${f.brandName} (${f.weightKg} kg) के लिए आइबुप्रोफेन एकल खुराक ${f.ibuSingle} mg/kg (सीमा 10 mg/kg) और 24 घंटे का कुल योग ${f.ibu24h} mg/kg (सीमा 30 mg/kg) के भीतर है। ${disc}`
@@ -1306,6 +1397,18 @@ function buildSimExplanation(
     }
     if (reasonCodes.includes("NO_DOSE_RULE")) {
       parts.push(`जांच नहीं हुई — फार्मासिस्ट से पूछें: ${unchecked} के लिए इस ऐप में खुराक नियम नहीं है।`);
+    }
+    if (reasonCodes.includes("ANTIHISTAMINE_UNDER_2Y")) {
+      parts.push("सेटिरिज़िन और लेवोसेटिरिज़िन के लेबल कहते हैं कि 2 साल से कम उम्र के बच्चे को देने से पहले डॉक्टर से पूछें।");
+    }
+    if (reasonCodes.includes("ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED") && ah) {
+      parts.push(`${ah.singleMg} mg ${ahName} इस उम्र के लिए लेबल की सीमा (${ah.singleMaxMg} mg प्रति खुराक) से अधिक है।`);
+    }
+    if (reasonCodes.includes("ANTIHISTAMINE_24H_LIMIT") && ah) {
+      parts.push(`इस खुराक से 24 घंटे में ${ahName} ${ah.projected24hMg} mg हो जाएगा; लेबल ${ah.max24hMg} mg तक की अनुमति देता है।`);
+    }
+    if (reasonCodes.includes("ANTIHISTAMINE_MIN_INTERVAL") && ah) {
+      parts.push(`बहुत जल्दी: इस उम्र में ${ahName} की दो खुराकों के बीच लेबल का अंतर ${ah.minGapHours} घंटे है।`);
     }
     if (reasonCodes.includes("UNDER_4_RESTRICTED_FDC")) {
       parts.push(`MoHFW S.O. 4595(E) के अनुसार 4 वर्ष से कम (${f.ageMonths} माह) में CPM+PE मिश्रण प्रतिबंधित है।`);
@@ -1342,6 +1445,9 @@ function buildSimExplanation(
     return `रुकें — सुरक्षा रोक (DENY): ${parts.join(" ")} ${disc}`;
   }
 
+  if (verdict === "ALLOW" && ahOnly && ah) {
+    return `Safety check ALLOW for ${f.brandName}: ${ah.singleMg} mg ${ahName} is within the label limit for this age (${ah.singleMaxMg} mg per dose, ${ah.max24hMg} mg in 24 hours). ${SAFETY_DISCLAIMER}`;
+  }
   if (verdict === "ALLOW") {
     return usesIbu
       ? `Safety check ALLOW for ${f.brandName} (${f.weightKg} kg child): ibuprofen single dose is ${f.ibuSingle} mg/kg (limit 10 mg/kg) and projected 24h total is ${f.ibu24h} mg/kg (limit 30 mg/kg). ${SAFETY_DISCLAIMER}`
@@ -1355,6 +1461,18 @@ function buildSimExplanation(
   }
   if (reasonCodes.includes("NO_DOSE_RULE")) {
     parts.push(`Not checked — ask a pharmacist: this app has no dose rule for ${unchecked}, so it cannot say any amount is safe.`);
+  }
+  if (reasonCodes.includes("ANTIHISTAMINE_UNDER_2Y")) {
+    parts.push("Cetirizine and levocetirizine labels say to ask a doctor before giving them to a child under 2 years.");
+  }
+  if (reasonCodes.includes("ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED") && ah) {
+    parts.push(`${ah.singleMg} mg ${ahName} is more than the label allows for this age (${ah.singleMaxMg} mg per dose).`);
+  }
+  if (reasonCodes.includes("ANTIHISTAMINE_24H_LIMIT") && ah) {
+    parts.push(`This dose would take ${ahName} to ${ah.projected24hMg} mg in 24 hours; the label allows ${ah.max24hMg} mg at this age.`);
+  }
+  if (reasonCodes.includes("ANTIHISTAMINE_MIN_INTERVAL") && ah) {
+    parts.push(`Too soon: the label gap between ${ahName} doses at this age is ${ah.minGapHours} hours.`);
   }
   if (reasonCodes.includes("UNDER_4_RESTRICTED_FDC")) {
     parts.push(`Blocked under MoHFW S.O. 4595(E): chlorpheniramine + phenylephrine FDC is restricted below 4 years (${f.ageMonths} months).`);

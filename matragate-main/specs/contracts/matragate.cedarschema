@@ -41,6 +41,16 @@ namespace MatraGate {
 
     // Concurrency window flag (REQ-09)
     duplicate_window_active: Bool,
+
+    // Antihistamines dosed by age band from product labels (REQ-17): mg * 100, ceil-rounded
+    cet_single_mg_x100: Long,
+    cet_24h_projected_mg_x100: Long,
+    has_prior_cet_dose: Bool,
+    hours_since_last_cet_x10: Long,
+    lcet_single_mg_x100: Long,
+    lcet_24h_projected_mg_x100: Long,
+    has_prior_lcet_dose: Bool,
+    hours_since_last_lcet_x10: Long,
   };
 
   action ApproveDose appliesTo {

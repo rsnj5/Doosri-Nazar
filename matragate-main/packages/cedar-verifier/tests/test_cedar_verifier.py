@@ -29,6 +29,14 @@ def _safe_context(**overrides) -> dict:
         "is_split_tablet": False,
         "is_non_splittable": False,
         "duplicate_window_active": False,
+        "cet_single_mg_x100": 0,
+        "cet_24h_projected_mg_x100": 0,
+        "has_prior_cet_dose": False,
+        "hours_since_last_cet_x10": 240,
+        "lcet_single_mg_x100": 0,
+        "lcet_24h_projected_mg_x100": 0,
+        "has_prior_lcet_dose": False,
+        "hours_since_last_lcet_x10": 240,
     }
     ctx.update(overrides)
     return ctx

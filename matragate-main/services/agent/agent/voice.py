@@ -37,8 +37,23 @@ def build_explanation_text(
         pcm_cap = pk_summary.get("ibuSingleCapMgPerKg", 10.0)
         pcm_24h_cap = pk_summary.get("ibu24hCapMgPerKg", 30.0)
 
+    # Cetirizine/levocetirizine are dosed in mg by age band, not mg/kg (REQ-17).
+    ah_name, ah = next(
+        ((n, v) for n, v in (pk_summary.get("antihistamines") or {}).items() if float(v.get("singleMg") or 0) > 0),
+        ("", {}),
+    )
+    ah_only = bool(ah) and float(pk_summary.get("pcmSingleMgPerKg", 0.0) or 0.0) <= 0 and float(
+        pk_summary.get("ibuSingleMgPerKg", 0.0) or 0.0
+    ) <= 0
+
     if lang == "hi":
         disclaimer = "यह केवल सुरक्षा जांच है, चिकित्सा सलाह नहीं। कृपया डॉक्टर या फार्मासिस्ट से पुष्टि करें।"
+        if verdict == "ALLOW" and ah_only:
+            return (
+                f"सुरक्षा जांच अनुमति (ALLOW): {brand} में {ah['singleMg']:g} mg {ah_name} है, जो इस उम्र के लिए लेबल की सीमा "
+                f"({ah['singleMaxMg']:g} mg प्रति खुराक, 24 घंटे में {ah['max24hMg']:g} mg) के भीतर है। "
+                f"देने से पहले मापने वाले कप की जांच करें। {disclaimer}"
+            )
         if verdict == "ALLOW":
             return (
                 f"सुरक्षा जांच अनुमति (ALLOW): {brand} की प्रस्तावित मात्रा {weight_kg:g} kg बच्चे के लिए "
@@ -54,6 +69,18 @@ def build_explanation_text(
             reasons_hi.append(
                 f"{brand} का लेबल या कटी हुई पट्टी से नमक और mg की मात्रा स्पष्ट रूप से सत्यापित नहीं हो सकी (अनुमान नहीं लगाया जाएगा)।"
             )
+        if "ANTIHISTAMINE_UNDER_2Y" in reason_codes:
+            reasons_hi.append("सेटिरिज़िन और लेवोसेटिरिज़िन के लेबल कहते हैं कि 2 साल से कम उम्र के बच्चे को देने से पहले डॉक्टर से पूछें।")
+        if "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED" in reason_codes and ah:
+            reasons_hi.append(
+                f"{ah['singleMg']:g} mg {ah_name} इस उम्र के लिए लेबल की सीमा ({ah['singleMaxMg']:g} mg प्रति खुराक) से अधिक है।"
+            )
+        if "ANTIHISTAMINE_24H_LIMIT" in reason_codes and ah:
+            reasons_hi.append(
+                f"इस खुराक से 24 घंटे में {ah_name} {ah['projected24hMg']:g} mg हो जाएगा; इस उम्र के लिए लेबल {ah['max24hMg']:g} mg तक की अनुमति देता है।"
+            )
+        if "ANTIHISTAMINE_MIN_INTERVAL" in reason_codes and ah:
+            reasons_hi.append(f"बहुत जल्दी: इस उम्र में {ah_name} की दो खुराकों के बीच लेबल का अंतर {ah['minGapHours']} घंटे है।")
         if "NO_DOSE_RULE" in reason_codes:
             reasons_hi.append(
                 f"जांच नहीं हुई — फार्मासिस्ट से पूछें: इस ऐप में {unchecked} के लिए खुराक नियम नहीं है, इसलिए कोई मात्रा सुरक्षित नहीं बताई जा सकती।"
@@ -88,6 +115,12 @@ def build_explanation_text(
 
     # English (en-IN)
     disclaimer = "Safety double-check only — NOT medical advice. Always confirm with a doctor or pharmacist."
+    if verdict == "ALLOW" and ah_only:
+        return (
+            f"Safety check ALLOW for {brand}: {ah['singleMg']:g} mg {ah_name} is within the label limit for this age "
+            f"({ah['singleMaxMg']:g} mg per dose, {ah['max24hMg']:g} mg in 24 hours). "
+            f"Check the measuring cup before giving it. {disclaimer}"
+        )
     if verdict == "ALLOW":
         return (
             f"Safety check ALLOW for {brand} ({weight_kg:g} kg child): single dose is {pcm_single:g} mg/kg "
@@ -102,6 +135,18 @@ def build_explanation_text(
         reasons_en.append(
             f"Label integrity check failed for {brand}: active salt and numeric strength could not be verified on the label/cut strip."
         )
+    if "ANTIHISTAMINE_UNDER_2Y" in reason_codes:
+        reasons_en.append("Cetirizine and levocetirizine labels say to ask a doctor before giving them to a child under 2 years.")
+    if "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED" in reason_codes and ah:
+        reasons_en.append(
+            f"{ah['singleMg']:g} mg {ah_name} is more than the label allows for this age ({ah['singleMaxMg']:g} mg per dose)."
+        )
+    if "ANTIHISTAMINE_24H_LIMIT" in reason_codes and ah:
+        reasons_en.append(
+            f"This dose would take {ah_name} to {ah['projected24hMg']:g} mg in 24 hours; the label allows {ah['max24hMg']:g} mg at this age."
+        )
+    if "ANTIHISTAMINE_MIN_INTERVAL" in reason_codes and ah:
+        reasons_en.append(f"Too soon: the label gap between {ah_name} doses at this age is {ah['minGapHours']} hours.")
     if "NO_DOSE_RULE" in reason_codes:
         reasons_en.append(
             f"Not checked — ask a pharmacist: MatraGate has no dose rule for {unchecked}, so it cannot say any amount is safe."

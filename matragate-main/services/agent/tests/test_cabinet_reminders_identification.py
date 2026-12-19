@@ -87,12 +87,24 @@ def test_unit_mismatch_is_rejected(ledger: Any) -> None:
 
 
 def test_no_dose_rule_medicines_are_not_passed(ledger: Any) -> None:
-    for pid in ("meftal_p_suspension", "cetirizine_syrup_5", "cpm_pe_pcm_cold_syrup"):
+    for pid in ("meftal_p_suspension", "cpm_pe_pcm_cold_syrup"):
         status, res = _evaluate(ledger, confirmedProductId=pid)
         assert status == 200, res
         assert res["verdict"] == "DENY", pid
         assert "NO_DOSE_RULE" in res["reasonCodes"], pid
         assert res["evalToken"] is None
+
+
+def test_cetirizine_is_checked_against_the_label_for_the_childs_age(ledger: Any) -> None:
+    # Aarav is 28 months: cetirizine label limit 2.5 mg per dose (REQ-17).
+    status, res = _evaluate(ledger, confirmedProductId="cetirizine_syrup_5", proposedAmount=5, proposedUnit="ml")
+    assert status == 200, res
+    assert res["verdict"] == "DENY"
+    assert "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED" in res["reasonCodes"]
+    assert "NO_DOSE_RULE" not in res["reasonCodes"]
+    status, res = _evaluate(ledger, confirmedProductId="cetirizine_syrup_5", proposedAmount=2.5, proposedUnit="ml")
+    assert res["verdict"] == "ALLOW", res
+    assert res["pkSummary"]["antihistamines"]["cetirizine"]["singleMaxMg"] == 2.5
 
 
 def test_verified_scan_offers_signed_cabinet_add_and_forgery_is_refused(ledger: Any) -> None:

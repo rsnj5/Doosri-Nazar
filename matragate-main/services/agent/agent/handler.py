@@ -250,10 +250,20 @@ def _identification_candidates(
     return out[:limit]
 
 
-def _next_eligible_at(doses: list[dict[str, Any]]) -> dict[str, str | None]:
+def _child_age_months(ledger: dict[str, Any]) -> int | None:
+    child = ledger.get("child") or {}
+    age = child.get("ageMonths")
+    return int(age) if isinstance(age, (int, float)) and not isinstance(age, bool) else None
+
+
+def _next_eligible_at(doses: list[dict[str, Any]], age_months: int | None = None) -> dict[str, str | None]:
     """Earliest time each ruled ingredient may be given again (minimum gap only, not a schedule)."""
     out: dict[str, str | None] = {}
-    for ingredient, gap in MIN_INTERVAL_SECONDS.items():
+    gaps = {
+        **MIN_INTERVAL_SECONDS,
+        **{name: deps.antihistamine_min_gap_seconds(name, age_months) for name in ("cetirizine", "levocetirizine")},
+    }
+    for ingredient, gap in gaps.items():
         last: int | None = None
         for dose in doses:
             if float((dose.get("ingredientsMg") or {}).get(ingredient, 0) or 0) <= 0:
@@ -507,7 +517,7 @@ def _handle_get_ledger(
     doses_with_epoch = data.get("_dosesWithEpoch") or data.get("doses") or []
     cleaned = {k: v for k, v in data.items() if not str(k).startswith("_")}
     cleaned.setdefault("reminders", [])
-    cleaned["nextEligibleAt"] = _next_eligible_at(doses_with_epoch)
+    cleaned["nextEligibleAt"] = _next_eligible_at(doses_with_epoch, _child_age_months(data))
     return _json_response(200, cleaned)
 
 
@@ -712,7 +722,9 @@ def _handle_create_reminder(
             return _error_response(400, "UNIT_MISMATCH", f"Unit does not fit this medicine: {mismatch}")
         # A reminder may never be set earlier than the minimum gap allows.
         ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now)
-        eligible = _next_eligible_at(ledger.get("_dosesWithEpoch") or ledger.get("doses") or [])
+        eligible = _next_eligible_at(
+            ledger.get("_dosesWithEpoch") or ledger.get("doses") or [], _child_age_months(ledger)
+        )
         names = {str(i.get("name")) for i in item.get("ingredients") or []}
         earliest = max(
             (_parse_iso_epoch(eligible[n]) or 0 for n in names if eligible.get(n)), default=0

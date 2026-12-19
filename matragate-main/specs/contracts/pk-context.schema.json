@@ -22,7 +22,15 @@
     "contains_cpm_pe_fdc",
     "is_split_tablet",
     "is_non_splittable",
-    "duplicate_window_active"
+    "duplicate_window_active",
+    "cet_single_mg_x100",
+    "cet_24h_projected_mg_x100",
+    "has_prior_cet_dose",
+    "hours_since_last_cet_x10",
+    "lcet_single_mg_x100",
+    "lcet_24h_projected_mg_x100",
+    "has_prior_lcet_dose",
+    "hours_since_last_lcet_x10"
   ],
   "properties": {
     "label_verified": {
@@ -85,7 +93,7 @@
     },
     "has_unchecked_ingredient": {
       "type": "boolean",
-      "description": "True if the proposed dose contains any active ingredient without a MATRAGATE dose rule (only paracetamol and ibuprofen have rules). Such doses are refused as 'Not checked — ask a pharmacist'."
+      "description": "True if the proposed dose contains any active ingredient without a MATRAGATE dose rule (rules exist only for paracetamol, ibuprofen, cetirizine and levocetirizine). Such doses are refused as 'Not checked — ask a pharmacist'."
     },
     "contains_cpm_pe_fdc": {
       "type": "boolean",
@@ -102,6 +110,44 @@
     "duplicate_window_active": {
       "type": "boolean",
       "description": "True if another caregiver logged a dose within the short concurrency protection lock window."
+    },
+    "cet_single_mg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Proposed single cetirizine dose in mg * 100 (ceil-rounded). Label ceilings by age (REQ-17): 24-71 months 250, 72-143 months 500, 144+ months 1000; under 24 months any amount is refused."
+    },
+    "cet_24h_projected_mg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rolling 24h cetirizine total (prior + proposed) in mg * 100. Ceilings: 24-71 months 500, 72+ months 1000."
+    },
+    "has_prior_cet_dose": {
+      "type": "boolean",
+      "description": "True if a cetirizine dose exists in the rolling 24h ledger."
+    },
+    "hours_since_last_cet_x10": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hours since last cetirizine dose * 10 (floor). Minimum gap: 120 (12 h) under 144 months, 240 (24 h, once daily) from 144 months."
+    },
+    "lcet_single_mg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Proposed single levocetirizine dose in mg * 100 (ceil-rounded). Ceilings: 24-71 months 125, 72-143 months 250, 144+ months 500; under 24 months refused."
+    },
+    "lcet_24h_projected_mg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rolling 24h levocetirizine total in mg * 100. Same ceilings as the single dose (once daily)."
+    },
+    "has_prior_lcet_dose": {
+      "type": "boolean",
+      "description": "True if a levocetirizine dose exists in the rolling 24h ledger."
+    },
+    "hours_since_last_lcet_x10": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hours since last levocetirizine dose * 10 (floor). Minimum gap: 240 (24 h, once daily)."
     }
   }
 }

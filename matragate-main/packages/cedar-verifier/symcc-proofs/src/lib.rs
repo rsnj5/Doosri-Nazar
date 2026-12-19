@@ -337,6 +337,30 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
             "context.is_split_tablet == true && (context.is_non_splittable == true || context.child_age_months < 144)",
         ),
         (
+            "T12_antihistamine_under_2y_never_permitted",
+            "REQ-17.1",
+            "No cetirizine or levocetirizine dose can ever be permitted under 2 years",
+            "(context.cet_single_mg_x100 > 0 || context.lcet_single_mg_x100 > 0) && context.child_age_months < 24",
+        ),
+        (
+            "T13_antihistamine_single_dose_never_exceeded",
+            "REQ-17.2",
+            "No cetirizine or levocetirizine single dose above the label maximum for the age band can ever be permitted",
+            "(context.child_age_months < 72 && (context.cet_single_mg_x100 > 250 || context.lcet_single_mg_x100 > 125)) || (context.child_age_months >= 72 && context.child_age_months < 144 && (context.cet_single_mg_x100 > 500 || context.lcet_single_mg_x100 > 250)) || (context.child_age_months >= 144 && (context.cet_single_mg_x100 > 1000 || context.lcet_single_mg_x100 > 500))",
+        ),
+        (
+            "T14_antihistamine_24h_never_exceeded",
+            "REQ-17.3",
+            "No cetirizine or levocetirizine dose taking the 24 h total above the label maximum can ever be permitted",
+            "(context.child_age_months < 72 && (context.cet_24h_projected_mg_x100 > 500 || context.lcet_24h_projected_mg_x100 > 125)) || (context.child_age_months >= 72 && context.child_age_months < 144 && (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 250)) || (context.child_age_months >= 144 && (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 500))",
+        ),
+        (
+            "T15_antihistamine_min_interval_never_violated",
+            "REQ-17.4",
+            "No cetirizine dose within 12 h (24 h from 12 years) or levocetirizine dose within 24 h of the last one can ever be permitted",
+            "(context.cet_single_mg_x100 > 0 && context.has_prior_cet_dose == true && ((context.child_age_months < 144 && context.hours_since_last_cet_x10 < 120) || (context.child_age_months >= 144 && context.hours_since_last_cet_x10 < 240))) || (context.lcet_single_mg_x100 > 0 && context.has_prior_lcet_dose == true && context.hours_since_last_lcet_x10 < 240)",
+        ),
+        (
             "T11_unchecked_ingredient_never_permitted",
             "REQ-14",
             "No dose containing an ingredient without a dose rule can ever be permitted",
