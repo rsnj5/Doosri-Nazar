@@ -1,0 +1,599 @@
+openapi: 3.1.0
+info:
+  title: MATRAGATE Safety Double-Check API
+  version: 1.0.0
+  description: >
+    Fail-closed pediatric winter medicine safety verification API built on AWS ap-south-1.
+    Safety double-check tool only — NOT medical advice.
+servers:
+  - url: https://{apiId}.execute-api.ap-south-1.amazonaws.com
+    variables:
+      apiId:
+        default: local
+
+paths:
+  /v1/health:
+    get:
+      operationId: getHealth
+      summary: Stack health, SSM kill-switch status, and formal proof digest
+      responses:
+        "200":
+          description: Service health payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /v1/families/{familyId}/children/{childId}:
+    put:
+      operationId: upsertChildProfile
+      summary: Create or update child age and weight profile
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - $ref: "#/components/parameters/ChildId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChildProfileInput"
+      responses:
+        "200":
+          description: Child profile stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChildProfile"
+
+  /v1/families/{familyId}/children/{childId}/ledger:
+    get:
+      operationId: getChildLedger
+      summary: Retrieve rolling 24h dose ledger and cumulative mg/kg totals
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - $ref: "#/components/parameters/ChildId"
+      responses:
+        "200":
+          description: Rolling 24-hour family dosing ledger
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerResponse"
+
+  /v1/evaluate:
+    post:
+      operationId: evaluateDose
+      summary: Dual-extract bottle/strip label, compute fixed-point PK, evaluate Cedar policy, synthesize Polly voice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EvaluateRequest"
+      responses:
+        "200":
+          description: Deterministic ALLOW or DENY safety verdict with AWS telemetry proof
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EvaluateResponse"
+        "400":
+          description: Invalid request input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/doses/commit:
+    post:
+      operationId: commitDose
+      summary: Atomically commit an ALLOWed dose via DynamoDB TransactWriteItems optimistic lock
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommitDoseRequest"
+      responses:
+        "201":
+          description: Dose atomically committed to family ledger
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommitDoseResponse"
+        "403":
+          description: Cedar authorization denied or invalid/expired evaluation token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Concurrent caregiver race or duplicate idempotency key blocked atomically
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConflictResponse"
+
+  /v1/families/{familyId}/cabinet:
+    get:
+      operationId: getHomeCabinet
+      summary: Retrieve shared family Home Medicine Cabinet and proactive shelf hazards (REQ-13)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      responses:
+        "200":
+          description: Family medicine cabinet items and deterministic shelf hazards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CabinetResponse"
+    post:
+      operationId: addCabinetItem
+      summary: Save a verified medicine bottle/strip into the shared Home Medicine Cabinet (REQ-13)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CabinetItemInput"
+      responses:
+        "200":
+          description: Updated cabinet and recomputed shelf hazards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CabinetResponse"
+
+  /v1/families/{familyId}/cabinet/{productId}:
+    delete:
+      operationId: removeCabinetItem
+      summary: Remove a finished/discarded medicine from the Home Medicine Cabinet (REQ-13)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      responses:
+        "200":
+          description: Updated cabinet after removal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CabinetResponse"
+
+components:
+  parameters:
+    FamilyId:
+      name: familyId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    ChildId:
+      name: childId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+
+  schemas:
+    HealthResponse:
+      type: object
+      required: [status, region, killSwitchActive, policySha256, symccVerified, disclaimer]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        region:
+          type: string
+        killSwitchActive:
+          type: boolean
+        policySha256:
+          type: string
+        symccVerified:
+          type: boolean
+        disclaimer:
+          type: string
+
+    ChildProfileInput:
+      type: object
+      required: [name, ageMonths, weightKg]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 64
+        ageMonths:
+          type: integer
+          minimum: 0
+          maximum: 216
+        weightKg:
+          type: number
+          minimum: 2.0
+          maximum: 80.0
+
+    ChildProfile:
+      allOf:
+        - $ref: "#/components/schemas/ChildProfileInput"
+        - type: object
+          required: [familyId, childId, stateVersion, updatedAt]
+          properties:
+            familyId:
+              type: string
+            childId:
+              type: string
+            stateVersion:
+              type: integer
+              minimum: 0
+            updatedAt:
+              type: string
+              format: date-time
+
+    DoseRecord:
+      type: object
+      required: [doseId, timestamp, productId, displayName, proposedAmount, proposedUnit, caregiverId, ingredientsMg]
+      properties:
+        doseId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        productId:
+          type: string
+        displayName:
+          type: string
+        proposedAmount:
+          type: number
+        proposedUnit:
+          type: string
+          enum: [ml, tablet]
+        caregiverId:
+          type: string
+        ingredientsMg:
+          type: object
+          additionalProperties:
+            type: number
+
+    LedgerResponse:
+      type: object
+      required: [child, stateVersion, rolling24hMg, rolling24hMgPerKg, doses]
+      properties:
+        child:
+          $ref: "#/components/schemas/ChildProfile"
+        stateVersion:
+          type: integer
+          minimum: 0
+        rolling24hMg:
+          type: object
+          additionalProperties:
+            type: number
+        rolling24hMgPerKg:
+          type: object
+          additionalProperties:
+            type: number
+        doses:
+          type: array
+          items:
+            $ref: "#/components/schemas/DoseRecord"
+
+    EvaluateRequest:
+      type: object
+      required: [familyId, childId, caregiverId, proposedAmount, proposedUnit]
+      properties:
+        familyId:
+          type: string
+        childId:
+          type: string
+        caregiverId:
+          type: string
+        imageBase64:
+          type: string
+          description: Base64-encoded JPEG/PNG photo of medicine bottle or blister strip
+        demoScenarioId:
+          type: string
+          enum:
+            - drops_mixup_5ml
+            - cpm_pe_stacking_under4
+            - cut_blister_dolo650
+            - safe_syrup_5ml
+        proposedAmount:
+          type: number
+          exclusiveMinimum: 0
+          maximum: 100
+        proposedUnit:
+          type: string
+          enum: [ml, tablet]
+        language:
+          type: string
+          enum: [hi, en]
+          default: en
+
+    ExtractionResult:
+      type: object
+      required: [brandName, formulation, labelCompleteness, confidencePct, labelVerified, textractTokensMatched, ingredients]
+      properties:
+        brandName:
+          type: string
+        productId:
+          type: ["string", "null"]
+        formulation:
+          type: string
+          enum: [drops, syrup, suspension, tablet, cut_blister, unknown]
+        labelCompleteness:
+          type: string
+          enum: [complete, clipped, unreadable]
+        confidencePct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        labelVerified:
+          type: boolean
+        textractTokensMatched:
+          type: array
+          items:
+            type: string
+        ingredients:
+          type: array
+          items:
+            type: object
+            required: [name, proposedDoseMg]
+            properties:
+              name:
+                type: string
+              mgPerUnit:
+                type: number
+              proposedDoseMg:
+                type: number
+
+    PkSummary:
+      type: object
+      required:
+        - childWeightKg
+        - childAgeMonths
+        - pcmSingleMgPerKg
+        - pcm24hProjectedMgPerKg
+        - pcmSingleCapMgPerKg
+        - pcm24hCapMgPerKg
+        - hoursSinceLastPcm
+        - cedarContext
+      properties:
+        childWeightKg:
+          type: number
+        childAgeMonths:
+          type: integer
+        pcmSingleMgPerKg:
+          type: number
+        pcm24hProjectedMgPerKg:
+          type: number
+        pcmSingleCapMgPerKg:
+          type: number
+        pcm24hCapMgPerKg:
+          type: number
+        hoursSinceLastPcm:
+          type: ["number", "null"]
+        cedarContext:
+          type: object
+          description: Exact payload conforming to specs/contracts/pk-context.schema.json
+
+    AwsProof:
+      type: object
+      required: [region, xrayTraceId, bedrockModelId, textractBlockCount, cedarLatencyMs, policySha256, symccVerified, killSwitchActive]
+      properties:
+        region:
+          type: string
+        xrayTraceId:
+          type: string
+        bedrockModelId:
+          type: string
+        textractBlockCount:
+          type: integer
+          minimum: 0
+        cedarLatencyMs:
+          type: number
+          minimum: 0
+        policySha256:
+          type: string
+        symccVerified:
+          type: boolean
+        killSwitchActive:
+          type: boolean
+
+    EvaluateResponse:
+      type: object
+      required:
+        - verdict
+        - reasonCodes
+        - cedarPoliciesTriggered
+        - extraction
+        - pkSummary
+        - explanationText
+        - language
+        - expectedVersion
+        - disclaimer
+        - awsProof
+      properties:
+        verdict:
+          type: string
+          enum: [ALLOW, DENY]
+        reasonCodes:
+          type: array
+          items:
+            type: string
+            enum:
+              - SAFE_WITHIN_LIMITS
+              - SINGLE_DOSE_EXCEEDED
+              - CUMULATIVE_24H_LIMIT
+              - MIN_INTERVAL_VIOLATED
+              - UNDER_4_RESTRICTED_FDC
+              - UNDER_6M_IBUPROFEN
+              - UNVERIFIABLE_LABEL
+              - UNSAFE_TABLET_SPLIT
+              - KILL_SWITCH_ACTIVE
+              - DUPLICATE_CAREGIVER_WINDOW
+        cedarPoliciesTriggered:
+          type: array
+          items:
+            type: string
+        extraction:
+          $ref: "#/components/schemas/ExtractionResult"
+        pkSummary:
+          $ref: "#/components/schemas/PkSummary"
+        explanationText:
+          type: string
+        language:
+          type: string
+          enum: [hi, en]
+        audioBase64:
+          type: ["string", "null"]
+          description: MP3 audio synthesized by Amazon Polly (hi-IN / en-IN)
+        evalToken:
+          type: ["string", "null"]
+          description: HMAC-signed evaluation token issued ONLY when verdict == ALLOW
+        expectedVersion:
+          type: integer
+          minimum: 0
+        disclaimer:
+          type: string
+        awsProof:
+          $ref: "#/components/schemas/AwsProof"
+
+    CommitDoseRequest:
+      type: object
+      required: [familyId, childId, caregiverId, evalToken, expectedVersion, idempotencyKey]
+      properties:
+        familyId:
+          type: string
+        childId:
+          type: string
+        caregiverId:
+          type: string
+        evalToken:
+          type: string
+        expectedVersion:
+          type: integer
+          minimum: 0
+        idempotencyKey:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    CommitDoseResponse:
+      type: object
+      required: [doseId, newVersion, committedAt, dynamodbConditionalWrite]
+      properties:
+        doseId:
+          type: string
+        newVersion:
+          type: integer
+        committedAt:
+          type: string
+          format: date-time
+        dynamodbConditionalWrite:
+          type: string
+          enum: [COMMITTED]
+
+    ConflictResponse:
+      type: object
+      required: [code, message, currentVersion]
+      properties:
+        code:
+          type: string
+          enum: [DUPLICATE_CAREGIVER_RACE, DUPLICATE_IDEMPOTENCY_KEY]
+        message:
+          type: string
+        currentVersion:
+          type: integer
+
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+
+    CabinetItemInput:
+      type: object
+      required: [productId, displayName, formulation, containsCpmPeFdc, ingredients, addedBy]
+      properties:
+        productId:
+          type: string
+        displayName:
+          type: string
+        formulation:
+          type: string
+          enum: [drops, syrup, suspension, tablet]
+        containsCpmPeFdc:
+          type: boolean
+        restrictedUnderMonths:
+          type: ["integer", "null"]
+        ingredients:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [name]
+            properties:
+              name:
+                type: string
+              mgPerMl:
+                type: number
+              mgPerTablet:
+                type: number
+        addedBy:
+          type: string
+
+    CabinetItem:
+      allOf:
+        - $ref: "#/components/schemas/CabinetItemInput"
+        - type: object
+          required: [addedAt]
+          properties:
+            addedAt:
+              type: string
+              format: date-time
+
+    CabinetHazard:
+      type: object
+      required: [code, severity, message, productIds]
+      properties:
+        code:
+          type: string
+          enum:
+            - CONCENTRATION_MIXUP_RISK
+            - HIDDEN_PARACETAMOL_STACKING_RISK
+            - UNDER_4_RESTRICTED_ITEM_ON_SHELF
+        severity:
+          type: string
+          enum: [HIGH, MEDIUM]
+        message:
+          type: string
+        productIds:
+          type: array
+          items:
+            type: string
+
+    CabinetResponse:
+      type: object
+      required: [familyId, items, hazards]
+      properties:
+        familyId:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CabinetItem"
+        hazards:
+          type: array
+          items:
+            $ref: "#/components/schemas/CabinetHazard"

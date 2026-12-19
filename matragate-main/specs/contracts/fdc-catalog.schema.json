@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matragate.local/specs/contracts/fdc-catalog.schema.json",
+  "title": "IndianOtcFdcCatalog",
+  "description": "Schema validating curated Indian OTC household medicine entries in packages/fdc-graph/catalog.v1.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "disclaimer", "saltAliases", "products"],
+  "properties": {
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "disclaimer": {
+      "type": "string",
+      "minLength": 10
+    },
+    "saltAliases": {
+      "type": "object",
+      "description": "Primary Composition-First canonicalization map: maps canonical generic molecule IDs to Indian IP label synonyms (e.g. paracetamol -> ['paracetamol', 'paracetamol ip', 'acetaminophen', 'pcm']). Works across all Indian local generic brands without requiring a SKU database.",
+      "minProperties": 5,
+      "additionalProperties": false,
+      "properties": {
+        "paracetamol": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "ibuprofen": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "mefenamic_acid": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "chlorpheniramine": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "phenylephrine": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "cetirizine": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "levocetirizine": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "dextromethorphan": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "ambroxol": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "guaifenesin": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "bromhexine": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "montelukast": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } },
+        "salbutamol": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 2 } }
+      },
+      "required": ["paracetamol", "ibuprofen", "chlorpheniramine", "phenylephrine", "mefenamic_acid"]
+    },
+    "products": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "displayName",
+          "aliases",
+          "formulation",
+          "adultFormulation",
+          "splittable",
+          "containsCpmPeFdc",
+          "ingredients"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 2
+          },
+          "aliases": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 2 }
+          },
+          "formulation": {
+            "type": "string",
+            "enum": ["drops", "syrup", "suspension", "tablet"]
+          },
+          "adultFormulation": {
+            "type": "boolean"
+          },
+          "splittable": {
+            "type": "boolean"
+          },
+          "containsCpmPeFdc": {
+            "type": "boolean"
+          },
+          "restrictedUnderMonths": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "regulatoryRef": {
+            "type": ["string", "null"]
+          },
+          "ingredients": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "paracetamol",
+                    "ibuprofen",
+                    "mefenamic_acid",
+                    "chlorpheniramine",
+                    "phenylephrine",
+                    "cetirizine",
+                    "levocetirizine",
+                    "dextromethorphan",
+                    "ambroxol",
+                    "guaifenesin",
+                    "bromhexine",
+                    "montelukast",
+                    "salbutamol"
+                  ]
+                },
+                "mgPerMl": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "mgPerTablet": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                }
+              },
+              "oneOf": [
+                { "required": ["mgPerMl"] },
+                { "required": ["mgPerTablet"] }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+boto3>=1.35.0
+cedarpy>=4.0.0
+jsonschema>=4.23.0
+pyyaml>=6.0.2
+strands-agents[cedar]>=0.1.0
+aws-lambda-powertools>=3.0.0

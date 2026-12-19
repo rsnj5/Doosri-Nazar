@@ -1,0 +1,185 @@
+"""Unit tests for packages/cedar-verifier (T1.3, REQ-01..REQ-06, REQ-09, REQ-10)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from cedar_verifier import evaluate_dose, get_policy_metadata
+
+
+def _safe_context(**overrides) -> dict:
+    ctx = {
+        "label_verified": True,
+        "ocr_confidence_pct": 95,
+        "kill_switch_active": False,
+        "child_age_months": 28,
+        "pcm_single_mg_per_kg_x100": 924,
+        "pcm_24h_projected_mg_per_kg_x100": 924,
+        "ibu_single_mg_per_kg_x100": 0,
+        "ibu_24h_projected_mg_per_kg_x100": 0,
+        "has_prior_pcm_dose": False,
+        "hours_since_last_pcm_x10": 240,
+        "contains_cpm_pe_fdc": False,
+        "is_split_tablet": False,
+        "is_non_splittable": False,
+        "duplicate_window_active": False,
+    }
+    ctx.update(overrides)
+    return ctx
+
+
+def _eval(ctx: dict, *, action: str = "ApproveDose", age_months: int | None = None) -> dict:
+    return evaluate_dose(
+        caregiver_id="parent-mom",
+        family_id="fam-sharma",
+        child_id="child-aarav",
+        child_age_months=ctx["child_age_months"] if age_months is None else age_months,
+        child_weight_kg=13.0,
+        cedar_context=ctx,
+        action=action,
+    )
+
+
+@pytest.mark.parametrize("action", ["ApproveDose", "CommitDose"])
+def test_allow_verified_safe_dose_and_boundary_values(action: str) -> None:
+    # Exact safe boundary: 15.00 mg/kg PCM, 60.00 mg/kg/24h PCM, 4.0h interval, 85% OCR
+    ctx = _safe_context(
+        ocr_confidence_pct=85,
+        pcm_single_mg_per_kg_x100=1500,
+        pcm_24h_projected_mg_per_kg_x100=6000,
+        has_prior_pcm_dose=True,
+        hours_since_last_pcm_x10=40,
+    )
+    res = _eval(ctx, action=action)
+    assert res["verdict"] == "ALLOW"
+    assert res["allowed"] is True
+    assert res["reasonCodes"] == ["SAFE_WITHIN_LIMITS"]
+    assert res["cedarPoliciesTriggered"] == ["permit_verified_safe_dose"]
+    assert res["errors"] == []
+    assert res["cedarLatencyMs"] >= 0
+    assert len(res["policySha256"]) == 64
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_policy", "expected_reason"),
+    [
+        ({"kill_switch_active": True}, "forbid_kill_switch_active", "KILL_SWITCH_ACTIVE"),
+        ({"label_verified": False}, "forbid_unverified_or_clipped_label", "UNVERIFIABLE_LABEL"),
+        ({"ocr_confidence_pct": 84}, "forbid_unverified_or_clipped_label", "UNVERIFIABLE_LABEL"),
+        ({"pcm_single_mg_per_kg_x100": 1501}, "forbid_single_dose_exceeded", "SINGLE_DOSE_EXCEEDED"),
+        ({"ibu_single_mg_per_kg_x100": 1001}, "forbid_single_dose_exceeded", "SINGLE_DOSE_EXCEEDED"),
+        ({"pcm_24h_projected_mg_per_kg_x100": 6001}, "forbid_cumulative_24h_exceeded", "CUMULATIVE_24H_LIMIT"),
+        ({"ibu_24h_projected_mg_per_kg_x100": 3001}, "forbid_cumulative_24h_exceeded", "CUMULATIVE_24H_LIMIT"),
+        (
+            {"has_prior_pcm_dose": True, "hours_since_last_pcm_x10": 39},
+            "forbid_min_interval_violated",
+            "MIN_INTERVAL_VIOLATED",
+        ),
+        (
+            {"contains_cpm_pe_fdc": True, "child_age_months": 47},
+            "forbid_under_4_cpm_pe_fdc",
+            "UNDER_4_RESTRICTED_FDC",
+        ),
+        (
+            {"ibu_single_mg_per_kg_x100": 500, "child_age_months": 5},
+            "forbid_under_6m_ibuprofen",
+            "UNDER_6M_IBUPROFEN",
+        ),
+        (
+            {"is_split_tablet": True, "is_non_splittable": True, "child_age_months": 160},
+            "forbid_unsafe_tablet_split",
+            "UNSAFE_TABLET_SPLIT",
+        ),
+        (
+            {"is_split_tablet": True, "is_non_splittable": False, "child_age_months": 143},
+            "forbid_unsafe_tablet_split",
+            "UNSAFE_TABLET_SPLIT",
+        ),
+        (
+            {"duplicate_window_active": True},
+            "forbid_duplicate_caregiver_window",
+            "DUPLICATE_CAREGIVER_WINDOW",
+        ),
+    ],
+)
+@pytest.mark.parametrize("action", ["ApproveDose", "CommitDose"])
+def test_every_forbid_rule_and_commit_parity(
+    overrides: dict,
+    expected_policy: str,
+    expected_reason: str,
+    action: str,
+) -> None:
+    res = _eval(_safe_context(**overrides), action=action)
+    assert res["verdict"] == "DENY"
+    assert res["allowed"] is False
+    assert expected_policy in res["cedarPoliciesTriggered"]
+    assert expected_reason in res["reasonCodes"]
+    assert res["errors"] == []
+
+
+def test_age_boundary_allow_cases_for_cpm_pe_ibuprofen_and_split_tablet() -> None:
+    # >= 48 months allowed for CPM+PE FDC
+    res_cpm = _eval(_safe_context(contains_cpm_pe_fdc=True, child_age_months=48))
+    assert res_cpm["verdict"] == "ALLOW"
+
+    # >= 6 months allowed for safe ibuprofen dose
+    res_ibu = _eval(
+        _safe_context(
+            child_age_months=6,
+            ibu_single_mg_per_kg_x100=1000,
+            ibu_24h_projected_mg_per_kg_x100=3000,
+        )
+    )
+    assert res_ibu["verdict"] == "ALLOW"
+
+    # >= 144 months allowed to split a splittable tablet
+    res_split = _eval(
+        _safe_context(child_age_months=144, is_split_tablet=True, is_non_splittable=False)
+    )
+    assert res_split["verdict"] == "ALLOW"
+
+
+def test_multi_rule_violations_surface_all_matched_reasons() -> None:
+    # Demo scenario 2: CPM+PE syrup in 28m child + 24h PCM exceeded + interval < 4h
+    ctx = _safe_context(
+        child_age_months=28,
+        contains_cpm_pe_fdc=True,
+        pcm_24h_projected_mg_per_kg_x100=6500,
+        has_prior_pcm_dose=True,
+        hours_since_last_pcm_x10=20,
+    )
+    res = _eval(ctx)
+    assert res["verdict"] == "DENY"
+    assert set(res["cedarPoliciesTriggered"]) == {
+        "forbid_cumulative_24h_exceeded",
+        "forbid_min_interval_violated",
+        "forbid_under_4_cpm_pe_fdc",
+    }
+    assert set(res["reasonCodes"]) == {
+        "CUMULATIVE_24H_LIMIT",
+        "MIN_INTERVAL_VIOLATED",
+        "UNDER_4_RESTRICTED_FDC",
+    }
+
+
+def test_proof_report_verification_detects_tampering(tmp_path: Path) -> None:
+    meta = get_policy_metadata()
+    assert meta["symccVerified"] is True
+    assert meta["theoremsProved"] >= 11
+
+    tampered = tmp_path / "proof-report.json"
+    tampered.write_text(
+        json.dumps(
+            {
+                "verified": True,
+                "policySha256": "0" * 64,
+                "schemaSha256": meta["schemaSha256"],
+                "theorems": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert get_policy_metadata(proof_report_path=tampered)["symccVerified"] is False

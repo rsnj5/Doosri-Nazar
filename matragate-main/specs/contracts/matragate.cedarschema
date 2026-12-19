@@ -1,0 +1,52 @@
+namespace MatraGate {
+  entity Caregiver = {
+    family_id: String,
+    role: String,
+  };
+
+  entity ChildProfile = {
+    family_id: String,
+    age_months: Long,
+    weight_grams: Long,
+  };
+
+  type DoseCheckContext = {
+    // Perception & fail-closed label integrity (REQ-05, REQ-07)
+    label_verified: Bool,
+    ocr_confidence_pct: Long,
+    kill_switch_active: Bool,
+
+    // Child attributes mirrored for direct SMT quantification (REQ-04, REQ-06)
+    child_age_months: Long,
+
+    // Fixed-point scaled PK values: mg/kg * 100, ceil-rounded (REQ-01, REQ-02, REQ-08)
+    pcm_single_mg_per_kg_x100: Long,
+    pcm_24h_projected_mg_per_kg_x100: Long,
+    ibu_single_mg_per_kg_x100: Long,
+    ibu_24h_projected_mg_per_kg_x100: Long,
+
+    // Inter-dose timing: hours * 10, floor-rounded (REQ-03)
+    has_prior_pcm_dose: Bool,
+    hours_since_last_pcm_x10: Long,
+
+    // Indian FDC & formulation safety flags (REQ-04, REQ-06)
+    contains_cpm_pe_fdc: Bool,
+    is_split_tablet: Bool,
+    is_non_splittable: Bool,
+
+    // Concurrency window flag (REQ-09)
+    duplicate_window_active: Bool,
+  };
+
+  action ApproveDose appliesTo {
+    principal: [Caregiver],
+    resource: [ChildProfile],
+    context: DoseCheckContext,
+  };
+
+  action CommitDose appliesTo {
+    principal: [Caregiver],
+    resource: [ChildProfile],
+    context: DoseCheckContext,
+  };
+}

@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "matragate-cedar-verifier"
+version = "0.1.0"
+description = "Cedar v4 safety policy evaluator and Rust SymCC formal verification harness for MATRAGATE"
+requires-python = ">=3.11"
+dependencies = ["cedarpy"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cedar_verifier*"]
+
+[tool.setuptools.package-data]
+cedar_verifier = ["policies.cedar"]

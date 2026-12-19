@@ -1,0 +1,49 @@
+name: MATRAGATE Spec-Driven CI & Formal Proofs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12 & uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cvc5 SMT solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cvc5
+          cvc5 --version
+
+      - name: Install infra & web npm dependencies
+        run: |
+          (cd infra && npm ci)
+          (cd web && npm ci)
+
+      - name: Run full MATRAGATE Closed-Loop Verifier
+        env:
+          CVC5: /usr/bin/cvc5
+        run: ./scripts/verify.sh
+
+      - name: Upload SymCC formal proof artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: symcc-proof-report
+          path: packages/cedar-verifier/proof-report.json

@@ -1,0 +1,66 @@
+# MATRAGATE — A Winter Medicine Double-Check for Parents
+
+**Built for WeMakeDevs × AWS Winter Hacks (`ap-south-1`, Mumbai)**
+
+> **Safety Disclaimer:** MATRAGATE is strictly a **fail-closed household safety double-check tool**, **NOT medical advice**. It never diagnoses, prescribes, or recommends a medicine or dosage. Whenever labels are ambiguous, clipped, or out of safe bounds, it refuses (`DENY`) and instructs caregivers to consult a doctor or pharmacist.
+
+---
+
+## Why MATRAGATE (And Why a General Chatbot Fails Here)
+
+December in India means late-night pediatric fevers and half-used winter bottles sitting together on a shelf. A plain chatbot fails in three fatal ways where MATRAGATE's AWS architecture holds:
+
+1. **Shared Multi-Caregiver Ledger (`REQ-09`):** Two parents on different night shifts share a rolling 24-hour family dosing log in **Amazon DynamoDB**, with atomic `TransactWriteItems` optimistic locking that blocks concurrent duplicate doses (`409 DUPLICATE_CAREGIVER_RACE`).
+2. **Shared Home Medicine Cabinet (`REQ-13`):** Tracks which bottles are already in the house and proactively flags shelf hazards—including having paracetamol drops (`100 mg/mL`) next to paracetamol syrup (`24 mg/mL`), multiple paracetamol-containing cold bottles, or under-4 restricted combo syrups.
+3. **Composition-First Indian Label Gate (`REQ-01`–`REQ-07`):** Because India has 100,000+ local generic brands, MATRAGATE prioritizes the printed Indian Pharmacopoeia (IP) generic salt composition (`"Each ml / 5 ml contains..."`) over brand-name lookup, corroborates **Amazon Bedrock Nova** against raw **Amazon Textract** OCR tokens, and **fails closed** on scissor-cut blister strips (`DENY: UNVERIFIABLE_LABEL`) or MoHFW **S.O. 4595(E)** under-4 chlorpheniramine + phenylephrine warnings.
+
+---
+
+## Core Principle: "AI Proposes, Formal Math Decides"
+
+| Layer | Technology | Guarantee |
+| --- | --- | --- |
+| **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
+| **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
+| **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
+| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **11 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
+| **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
+| **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
+
+> **Honest Proof Boundary:** `cedar-policy-symcc` formally proves that the Cedar policy logic *always* returns `DENY` whenever computed inputs exceed safety invariants. Formal policy proofs cannot verify physical camera focus or lighting—which is why dual-OCR corroboration fails closed whenever label evidence is incomplete.
+
+---
+
+## Repository Structure & Team Ownership
+
+| Track | Path | Scope |
+| --- | --- | --- |
+| **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
+| **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
+| **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
+| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-13`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 5 ADRs |
+
+---
+
+## Verification & Local Development
+
+Run the full closed-loop verifier across all 5 stages (Spec Parity, Python + Moto + Strands suites, Rust `cedar-policy-symcc` SMT proofs, CDK + `cdk-nag` + synth, Vite build + Vitest):
+
+```bash
+./scripts/verify.sh
+```
+
+Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
+
+```bash
+./scripts/package_lambda.sh --install-deps
+(cd infra && npx cdk deploy)
+```
+
+---
+
+## AI Tooling Disclosure & License
+
+Built using Spec-Driven Development (`AGENTS.md`, `specs/`) with Antigravity AI coding agents assisting module scaffolding, test generation, and AWS CDK synthesis, verified deterministically via `./scripts/verify.sh`, Rust `cedar-policy-symcc` SMT proofs, `cdk-nag`, and automated unit/concurrency tests.
+
+Released under the [MIT License](LICENSE).

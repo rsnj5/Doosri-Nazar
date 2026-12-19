@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "matragate-fdc-graph"
+version = "0.1.0"
+description = "Curated Indian OTC FDC ingredient graph and Composition-First generic salt resolver for MATRAGATE"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["fdc_graph*"]
+
+[tool.setuptools.package-data]
+fdc_graph = ["catalog.v1.json"]

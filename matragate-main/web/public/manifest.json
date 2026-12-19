@@ -1,0 +1,16 @@
+{
+  "name": "MATRAGATE Safety Double-Check",
+  "short_name": "MATRAGATE",
+  "description": "Fail-closed pediatric winter medicine safety double-check tool (not medical advice).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B1120",
+  "theme_color": "#0B1120",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

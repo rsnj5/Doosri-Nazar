@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://matragate.local/specs/contracts/pk-context.schema.json",
+  "title": "MatraGateDoseCheckContext",
+  "description": "Strict deterministic fixed-point context emitted by packages/pk-engine and consumed verbatim by packages/cedar-verifier (1:1 parity with MatraGate::DoseCheckContext in matragate.cedarschema).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "label_verified",
+    "ocr_confidence_pct",
+    "kill_switch_active",
+    "child_age_months",
+    "pcm_single_mg_per_kg_x100",
+    "pcm_24h_projected_mg_per_kg_x100",
+    "ibu_single_mg_per_kg_x100",
+    "ibu_24h_projected_mg_per_kg_x100",
+    "has_prior_pcm_dose",
+    "hours_since_last_pcm_x10",
+    "contains_cpm_pe_fdc",
+    "is_split_tablet",
+    "is_non_splittable",
+    "duplicate_window_active"
+  ],
+  "properties": {
+    "label_verified": {
+      "type": "boolean",
+      "description": "True ONLY when Textract raw OCR tokens corroborate Nova extraction with label_completeness == complete."
+    },
+    "ocr_confidence_pct": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Integer confidence percentage (0-100); values < 85 fail closed."
+    },
+    "kill_switch_active": {
+      "type": "boolean",
+      "description": "Reflects SSM Parameter Store /matragate/prod/kill-switch. True forces universal DENY."
+    },
+    "child_age_months": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 216,
+      "description": "Child age in whole months."
+    },
+    "pcm_single_mg_per_kg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Proposed single paracetamol dose in mg/kg * 100 (ceil-rounded). Ceiling: 1500 (15.00 mg/kg)."
+    },
+    "pcm_24h_projected_mg_per_kg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Projected rolling 24h paracetamol total (prior + proposed) in mg/kg * 100 (ceil-rounded). Ceiling: 6000 (60.00 mg/kg/day)."
+    },
+    "ibu_single_mg_per_kg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Proposed single ibuprofen dose in mg/kg * 100 (ceil-rounded). Ceiling: 1000 (10.00 mg/kg)."
+    },
+    "ibu_24h_projected_mg_per_kg_x100": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Projected rolling 24h ibuprofen total in mg/kg * 100 (ceil-rounded). Ceiling: 3000 (30.00 mg/kg/day)."
+    },
+    "has_prior_pcm_dose": {
+      "type": "boolean",
+      "description": "True if at least one paracetamol-containing dose exists in the rolling 24h ledger."
+    },
+    "hours_since_last_pcm_x10": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hours elapsed since last paracetamol dose * 10 (floor-rounded). Minimum safe interval: 40 (4.0h)."
+    },
+    "contains_cpm_pe_fdc": {
+      "type": "boolean",
+      "description": "True if product contains chlorpheniramine + phenylephrine FDC (MoHFW S.O. 4595(E) under-4 restriction)."
+    },
+    "is_split_tablet": {
+      "type": "boolean",
+      "description": "True when caregiver proposes a fractional tablet dose (e.g. 0.5 tablet)."
+    },
+    "is_non_splittable": {
+      "type": "boolean",
+      "description": "True for enteric-coated, sustained-release, FDC combo, or unscored adult tablets."
+    },
+    "duplicate_window_active": {
+      "type": "boolean",
+      "description": "True if another caregiver logged a dose within the short concurrency protection lock window."
+    }
+  }
+}

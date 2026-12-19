@@ -1,0 +1,126 @@
+# MATRAGATE — System Requirements Specification (EARS)
+
+**Spec Version:** `1.0.0`  
+**Status:** Frozen for Implementation  
+**Methodology:** Spec-Driven Development (EARS notation + Executable Contracts + SMT Formal Proofs)  
+**Target Environment:** AWS `ap-south-1` (Mumbai)
+
+> **System Scope & Safety Boundary:** MATRAGATE is strictly a **fail-closed household safety double-check tool**, **not medical advice**. It never diagnoses, prescribes, or recommends drugs or doses. When uncertain, unreadable, or out of safe bounds, it refuses (`DENY`) and instructs the caregiver to consult a doctor or pharmacist.
+
+---
+
+## 1. Safety Invariants (Formally Verified via Cedar + `cedar-policy-symcc`)
+
+### REQ-01 — Single-Dose Toxicity Ceiling
+- **REQ-01.1:** WHEN a caregiver requests `ApproveDose` with `context.pcm_single_mg_per_kg_x100 > 1500` (> 15.00 mg/kg paracetamol), THE SYSTEM SHALL return `DENY` with reason code `SINGLE_DOSE_EXCEEDED` and matched Cedar policy `forbid_single_dose_exceeded`.
+- **REQ-01.2:** WHEN a caregiver requests `ApproveDose` with `context.ibu_single_mg_per_kg_x100 > 1000` (> 10.00 mg/kg ibuprofen), THE SYSTEM SHALL return `DENY` with reason code `SINGLE_DOSE_EXCEEDED` and matched Cedar policy `forbid_single_dose_exceeded`.
+- **Clinical Rationale:** Catches infant paracetamol drops (typically 100 mg/mL) poured using a 5 mL syrup cap (500 mg = 38.47 mg/kg for a 13 kg child, ~4.17× the intended 120 mg/5 mL syrup dose and ~2.6× a standard 15 mg/kg single dose).
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T1_single_dose_cap_never_permitted` + `pytest` boundary tests (`1500` allowed, `1501` denied).
+
+### REQ-02 — 24-Hour Cumulative Ingredient Stacking Ceiling
+- **REQ-02.1:** WHEN `context.pcm_24h_projected_mg_per_kg_x100 > 6000` (> 60.00 mg/kg paracetamol in rolling 24 hours across *all* products), THE SYSTEM SHALL return `DENY` with reason code `CUMULATIVE_24H_LIMIT` and matched Cedar policy `forbid_cumulative_24h_exceeded`.
+- **REQ-02.2:** WHEN `context.ibu_24h_projected_mg_per_kg_x100 > 3000` (> 30.00 mg/kg ibuprofen in rolling 24 hours across *all* products), THE SYSTEM SHALL return `DENY` with reason code `CUMULATIVE_24H_LIMIT` and matched Cedar policy `forbid_cumulative_24h_exceeded`.
+- **Clinical Rationale:** Repeated supratherapeutic dosing across a day—especially from hidden paracetamol inside Indian winter combo cold syrups—is the primary driver of pediatric hepatotoxicity.
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T2_cumulative_24h_cap_never_permitted` + `pytest` multi-bottle stacking tests.
+
+### REQ-03 — Minimum Inter-Dose Interval Enforcement
+- **REQ-03.1:** WHEN `context.has_prior_pcm_dose == true` AND `context.hours_since_last_pcm_x10 < 40` (< 4.0 hours since the last paracetamol-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T3_min_interval_never_violated` + `pytest` interval boundary tests (`39` denied, `40` allowed).
+
+### REQ-04 — Pediatric Regulatory Age Restrictions (Indian FDC & Infant Safety)
+- **REQ-04.1:** WHEN `context.contains_cpm_pe_fdc == true` AND `context.child_age_months < 48` (child under 4 years), THE SYSTEM SHALL return `DENY` with reason code `UNDER_4_RESTRICTED_FDC` and matched Cedar policy `forbid_under_4_cpm_pe_fdc`, citing MoHFW/CDSCO S.O. 4595(E) (Aug 2026) label restriction.
+- **REQ-04.2:** WHEN `context.ibu_single_mg_per_kg_x100 > 0` AND `context.child_age_months < 6` (infant under 6 months), THE SYSTEM SHALL return `DENY` with reason code `UNDER_6M_IBUPROFEN` and matched Cedar policy `forbid_under_6m_ibuprofen`.
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T4_under_4_cpm_pe_never_permitted` + `pytest` age boundary tests (`47` denied, `48` allowed).
+
+### REQ-05 — Fail-Closed Label Integrity & Emergency Kill Switch Dominance
+- **REQ-05.1:** IF `context.label_verified == false` OR `context.ocr_confidence_pct < 85`, THEN THE SYSTEM SHALL return `DENY` with reason code `UNVERIFIABLE_LABEL` and matched Cedar policy `forbid_unverified_or_clipped_label`.
+- **REQ-05.2:** WHILE the SSM Parameter Store emergency kill switch (`/matragate/prod/kill-switch`) is `"true"` (`context.kill_switch_active == true`), THE SYSTEM SHALL return `DENY` for every evaluation with reason code `KILL_SWITCH_ACTIVE` and matched Cedar policy `forbid_kill_switch_active`.
+- **REQ-05.3 (Non-Vacuity):** THE POLICY SET SHALL admit at least one valid safe request where `ApproveDose` evaluates to `ALLOW` (preventing accidental always-deny regressions).
+- **Verification:** Rust `cedar-policy-symcc` Theorems `T5_unverified_label_never_permitted`, `T6_kill_switch_dominance`, and `T7_policy_non_vacuous`.
+
+### REQ-06 — Unsafe Adult & Non-Splittable Tablet Splitting Prevention
+- **REQ-06.1:** WHEN `context.is_split_tablet == true` AND (`context.is_non_splittable == true` OR `context.child_age_months < 144`), THE SYSTEM SHALL return `DENY` with reason code `UNSAFE_TABLET_SPLIT` and matched Cedar policy `forbid_unsafe_tablet_split`.
+- **Clinical Rationale:** Prevents caregivers from splitting adult tablets (e.g., Dolo 650) or enteric-coated/sustained-release/FDC tablets for children, where uneven splitting and adult strengths cause severe dosing errors.
+- **Verification:** Cedar policy unit tests + `symcc` assertion `T8_unsafe_tablet_split_never_permitted`.
+
+---
+
+## 2. Perception Integrity & Deterministic Computation
+
+### REQ-07 — Composition-First Dual-Extraction & Generic Salt Canonicalization
+- **REQ-07.1:** WHEN an image is submitted to `POST /v1/evaluate`, THE SYSTEM SHALL run Amazon Textract (`DetectDocumentText`) and Amazon Bedrock Nova multimodal extraction in parallel, prioritizing the printed generic salt composition panel (`"Each ml / Each 5 ml / Each tablet contains..."`) over brand-name lookup.
+- **REQ-07.2:** THE SYSTEM SHALL normalize extracted generic salt names deterministically via `saltAliases` (defined in `specs/contracts/fdc-catalog.schema.json`) into canonical active ingredients (`paracetamol`, `ibuprofen`, `mefenamic_acid`, `chlorpheniramine`, `phenylephrine`, etc.), enabling safety evaluation for any Indian local or national generic brand even when the brand name is absent from the curated top-20 catalog.
+- **REQ-07.3:** THE SYSTEM SHALL set `label_verified = true` ONLY IF:
+  1. Nova reports `label_completeness == "complete"` AND `confidence_pct >= 85`, AND
+  2. Both the canonical active salt(s) and numeric strength(s) extracted by Nova are corroborated by raw Textract OCR tokens.
+- **REQ-07.4:** IF a scissor-cut blister strip, foil glare, or blur hides active ingredient or strength text, THEN THE SYSTEM SHALL NOT infer missing strength from brand name or LLM memory and SHALL set `label_verified = false`.
+- **REQ-07.5:** The curated top-20 Indian OTC catalog (`catalog.v1.json`) SHALL act strictly as a secondary cross-check and cabinet helper; IF a verified printed concentration differs from a catalog default, THE SYSTEM SHALL use the higher (more conservative) concentration.
+- **Verification:** `pytest` unit tests covering unknown local-brand generic salt extraction, corroboration pass, mismatch fail-closed, scissor-cut foil fail-closed, and conservative max selection.
+
+### REQ-08 — Fail-Safe Fixed-Point Pharmacokinetic Arithmetic
+- **REQ-08.1:** THE SYSTEM SHALL compute all dosing arithmetic deterministically in `packages/pk-engine` without invoking any LLM for arithmetic.
+- **REQ-08.2:** THE SYSTEM SHALL convert `mg/kg` values using fail-safe ceiling rounding (`ceil(dose_mg * 100 / weight_kg)`) and elapsed intervals using fail-safe floor rounding (`floor(elapsed_sec * 10 / 3600)`), validating outputs against `specs/contracts/pk-context.schema.json`.
+- **REQ-08.3:** THE SYSTEM SHALL aggregate all recorded doses for the child within the rolling 24-hour window (`now - 86400s`) per active ingredient (`paracetamol`, `ibuprofen`, `chlorpheniramine`, `phenylephrine`).
+- **Verification:** `pytest` unit & property tests across boundary weights (4 kg – 60 kg), mixed-unit histories (drops + syrup + tablet), and schema validation against `pk-context.schema.json`.
+
+---
+
+## 3. Distributed Consistency & Agent Authorization
+
+### REQ-09 — Atomic Concurrent Caregiver Race Prevention
+- **REQ-09.1:** WHEN `POST /v1/doses/commit` is invoked, THE SYSTEM SHALL execute a single DynamoDB `TransactWriteItems` operation containing:
+  1. An idempotency lock `Put` (`attribute_not_exists(PK)`),
+  2. A conditional update on `STATE#LATEST` asserting `attribute_not_exists(PK) OR (#v = :expectedVersion AND :nowEpoch - lastDoseEpochSec >= :minLockSeconds)`,
+  3. The immutable `DOSE#` event `Put`.
+- **REQ-09.2:** IF two caregivers submit commits concurrently for the same child, THEN DynamoDB SHALL commit exactly one (`201 Created`) and reject the second with HTTP `409 Conflict` (`code: "DUPLICATE_CAREGIVER_RACE"`).
+- **Verification:** Automated parallel concurrency test firing 5 simultaneous commits against `services/ledger` and asserting `1 × 201` + `4 × 409`.
+
+### REQ-10 — Strands Agent Tool-Level Authorization & Evaluation Binding
+- **REQ-10.1:** THE Strands agent's `commit_dose_to_ledger` tool SHALL be guarded by Cedar authorization (`CedarAuthorization`) and SHALL refuse execution unless the signed evaluation token corresponds to an unexpired `ALLOW` verdict for the exact `(familyId, childId, expectedVersion)`.
+- **REQ-10.2:** THE frontend PWA SHALL disable the "Confirm & Log Dose" action whenever `verdict != "ALLOW"`.
+- **Verification:** Unit tests attempting to invoke commit with a `DENY` token, tampered token, or stale version.
+
+---
+
+## 4. Bilingual Voice, Proof HUD & AWS Operability
+
+### REQ-11 — Calm Bilingual Voice Explanation & Live AWS Proof HUD
+- **REQ-11.1:** WHEN `POST /v1/evaluate` completes, THE SYSTEM SHALL synthesize a concise, calm explanation in Hindi (`hi-IN`, Amazon Polly `Aditi`/`Kajal`) or English (`en-IN`) stating the verdict, exact `mg/kg` figures, and next action.
+- **REQ-11.2:** EVERY `POST /v1/evaluate` response SHALL include an `awsProof` telemetry block (`region`, `xrayTraceId`, `bedrockModelId`, `textractBlockCount`, `cedarLatencyMs`, `policySha256`, `symccVerified`) rendered in the PWA's AWS Live Proof HUD.
+- **REQ-11.3:** THE PWA, API response, and README SHALL display the non-medical-advice safety disclaimer.
+- **Verification:** API schema contract tests against `specs/contracts/openapi.yaml` + PWA render tests.
+
+### REQ-12 — Production AWS Infrastructure, Security & Cost Guardrails
+- **REQ-12.1:** THE entire AWS footprint SHALL be defined in a single AWS CDK v2 TypeScript stack (`infra/`) targeting `ap-south-1` and passing `cdk-nag` (`AwsSolutionsChecks`) with zero unsuppressed errors.
+- **REQ-12.2:** THE stack SHALL provision zero idle-cost infrastructure (no NAT Gateway, no RDS, no EKS, no OpenSearch Serverless).
+- **REQ-12.3:** THE stack SHALL configure active AWS X-Ray tracing, an SSM Parameter Store kill switch (`/matragate/prod/kill-switch`), an EventBridge audit rule for high-severity `DENY` events, an S3 temporary scan bucket with `blockPublicAccess: BLOCK_ALL` and 1-hour lifecycle expiry, and a CloudWatch Alarm with `TreatMissingData: BREACHING`.
+- **Verification:** `jest` CDK `Template` assertions + `cdk-nag` synthesis check in CI.
+
+### REQ-13 — Home Medicine Cabinet & Proactive Shelf Hazard Detection
+- **REQ-13.1:** THE SYSTEM SHALL allow caregivers to store verified household medicines in a shared family cabinet (`GET / POST / DELETE /v1/families/{familyId}/cabinet`) backed by DynamoDB (`PK = FAMILY#{familyId}`, `SK = CABINET#{productId}`).
+- **REQ-13.2:** WHEN the family cabinet is retrieved or updated, THE SYSTEM SHALL deterministically compute shelf-level hazards:
+  - `CONCENTRATION_MIXUP_RISK` if the cabinet simultaneously contains paracetamol drops and paracetamol syrup;
+  - `HIDDEN_PARACETAMOL_STACKING_RISK` if 2 or more distinct products on the shelf contain paracetamol;
+  - `UNDER_4_RESTRICTED_ITEM_ON_SHELF` if any cabinet product carries `containsCpmPeFdc == true` (MoHFW S.O. 4595(E)).
+- **REQ-13.3:** THE PWA SHALL render the shared Home Medicine Cabinet with proactive hazard warnings and allow 1-tap selection of a saved bottle for 2 AM dose evaluation.
+- **Verification:** `pytest services/ledger` cabinet persistence tests + `pytest services/agent` cabinet hazard API tests + PWA render build.
+
+---
+
+## 5. End-to-End Traceability Matrix
+
+| Requirement | Contract / Policy Artifact | Formal Proof / Automated Test | Owner |
+| --- | --- | --- | --- |
+| `REQ-01` | `forbid_single_dose_exceeded` | `symcc::T1` + `pytest` | P2 |
+| `REQ-02` | `forbid_cumulative_24h_exceeded` | `symcc::T2` + `pytest` | P2 |
+| `REQ-03` | `forbid_min_interval_violated` | `symcc::T3` + `pytest` | P2 |
+| `REQ-04` | `forbid_under_4_cpm_pe_fdc`, `forbid_under_6m_ibuprofen` | `symcc::T4` + `pytest` | P2 |
+| `REQ-05` | `forbid_unverified_or_clipped_label`, `forbid_kill_switch_active` | `symcc::T5`, `T6`, `T7` | P2 |
+| `REQ-06` | `forbid_unsafe_tablet_split` | `symcc::T8` + `pytest` | P2 |
+| `REQ-07` | `openapi.yaml` (`/v1/evaluate`) | `services/agent/tests/test_corroboration.py` | P3 |
+| `REQ-08` | `pk-context.schema.json`, `fdc-catalog.schema.json` | `packages/pk-engine/tests/` | P2 |
+| `REQ-09` | `openapi.yaml` (`/v1/doses/commit`) | `services/ledger/tests/test_race.py` | P1 |
+| `REQ-10` | `matragate.cedarschema` (`ApproveDose`, `CommitDose`) | `services/agent/tests/test_authz.py` | P3 |
+| `REQ-11` | `openapi.yaml` (`AwsProof`, `EvaluateResponse`) | `web/` tests + API contract test | P3 |
+| `REQ-12` | `infra/lib/matragate-stack.ts` | `infra/test/matragate-stack.test.ts` (`cdk-nag`) | P1 |
+| `REQ-13` | `openapi.yaml` (`/v1/families/{familyId}/cabinet`) | `services/ledger` + `services/agent` + `web/` | P1, P3 |

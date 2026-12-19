@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.ruff_cache/
+
+# Node / CDK / Vite
+node_modules/
+dist/
+cdk.out/
+*.tsbuildinfo
+
+# Rust
+target/
+
+# Secrets & Environment
+.env
+.env.*
+*.pem
+*.key
+.aws/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

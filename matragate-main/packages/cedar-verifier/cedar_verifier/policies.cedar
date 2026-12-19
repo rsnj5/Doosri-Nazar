@@ -1,0 +1,100 @@
+// MATRAGATE Pediatric Safety Authorization Policies (Cedar v4)
+// Invariant: Default-deny + Forbid Dominance ("AI Proposes, Formal Math Decides")
+
+@id("permit_verified_safe_dose")
+permit(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.label_verified == true &&
+  context.kill_switch_active == false
+};
+
+@id("forbid_kill_switch_active")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.kill_switch_active == true
+};
+
+@id("forbid_unverified_or_clipped_label")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.label_verified == false ||
+  context.ocr_confidence_pct < 85
+};
+
+@id("forbid_single_dose_exceeded")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.pcm_single_mg_per_kg_x100 > 1500 ||
+  context.ibu_single_mg_per_kg_x100 > 1000
+};
+
+@id("forbid_cumulative_24h_exceeded")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.pcm_24h_projected_mg_per_kg_x100 > 6000 ||
+  context.ibu_24h_projected_mg_per_kg_x100 > 3000
+};
+
+@id("forbid_min_interval_violated")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.has_prior_pcm_dose == true &&
+  context.hours_since_last_pcm_x10 < 40
+};
+
+@id("forbid_under_4_cpm_pe_fdc")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.contains_cpm_pe_fdc == true &&
+  context.child_age_months < 48
+};
+
+@id("forbid_under_6m_ibuprofen")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.ibu_single_mg_per_kg_x100 > 0 &&
+  context.child_age_months < 6
+};
+
+@id("forbid_unsafe_tablet_split")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.is_split_tablet == true &&
+  (context.is_non_splittable == true || context.child_age_months < 144)
+};
+
+@id("forbid_duplicate_caregiver_window")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.duplicate_window_active == true
+};

@@ -1,0 +1,407 @@
+{
+  "version": "1.0.0",
+  "disclaimer": "MATRAGATE is strictly a fail-closed household safety double-check tool, not medical advice. Never diagnose, prescribe, or recommend drugs or doses; always verify the printed bottle or blister label and consult a doctor or pharmacist.",
+  "saltAliases": {
+    "paracetamol": [
+      "paracetamol",
+      "paracetamol ip",
+      "paracetamol i.p.",
+      "paracetamol bp",
+      "acetaminophen",
+      "acetaminophen usp",
+      "pcm",
+      "apap"
+    ],
+    "ibuprofen": [
+      "ibuprofen",
+      "ibuprofen ip",
+      "ibuprofen i.p.",
+      "ibuprofen bp",
+      "ibu"
+    ],
+    "mefenamic_acid": [
+      "mefenamic acid",
+      "mefenamic acid ip",
+      "mefenamic acid i.p.",
+      "mefenamic",
+      "mefnam"
+    ],
+    "chlorpheniramine": [
+      "chlorpheniramine",
+      "chlorpheniramine maleate",
+      "chlorpheniramine maleate ip",
+      "chlorpheniramine maleate i.p.",
+      "chlorphenamine",
+      "chlorphenamine maleate",
+      "cpm"
+    ],
+    "phenylephrine": [
+      "phenylephrine",
+      "phenylephrine hcl",
+      "phenylephrine hcl ip",
+      "phenylephrine hydrochloride",
+      "phenylephrine hydrochloride ip",
+      "phenylephrine hydrochloride i.p.",
+      "pe"
+    ],
+    "cetirizine": [
+      "cetirizine",
+      "cetirizine hcl",
+      "cetirizine hydrochloride",
+      "cetirizine hydrochloride ip",
+      "cetirizine dihydrochloride",
+      "cetirizine dihydrochloride ip"
+    ],
+    "levocetirizine": [
+      "levocetirizine",
+      "levocetirizine hcl",
+      "levocetirizine hydrochloride",
+      "levocetirizine dihydrochloride",
+      "levocetirizine dihydrochloride ip",
+      "levocetirizine dihydrochloride i.p."
+    ],
+    "dextromethorphan": [
+      "dextromethorphan",
+      "dextromethorphan hydrobromide",
+      "dextromethorphan hydrobromide ip",
+      "dextromethorphan hydrobromide i.p.",
+      "dextromethorphan hbr",
+      "dxm"
+    ],
+    "ambroxol": [
+      "ambroxol",
+      "ambroxol hcl",
+      "ambroxol hydrochloride",
+      "ambroxol hydrochloride ip",
+      "ambroxol hydrochloride i.p."
+    ],
+    "guaifenesin": [
+      "guaifenesin",
+      "guaifenesin ip",
+      "guaiphenesin",
+      "guaiphenesin ip",
+      "guaiphenesin i.p."
+    ],
+    "bromhexine": [
+      "bromhexine",
+      "bromhexine hcl",
+      "bromhexine hydrochloride",
+      "bromhexine hydrochloride ip",
+      "bromhexine hydrochloride i.p."
+    ],
+    "montelukast": [
+      "montelukast",
+      "montelukast sodium",
+      "montelukast sodium ip",
+      "montelukast sodium i.p.",
+      "montelukast ip"
+    ],
+    "salbutamol": [
+      "salbutamol",
+      "salbutamol sulphate",
+      "salbutamol sulphate ip",
+      "salbutamol sulphate i.p.",
+      "salbutamol sulfate",
+      "albuterol",
+      "albuterol sulfate"
+    ]
+  },
+  "products": [
+    {
+      "id": "calpol_paediatric_drops_100",
+      "displayName": "Calpol Paediatric Drops (100 mg/mL)",
+      "aliases": [
+        "calpol paediatric drops",
+        "calpol pediatric drops",
+        "calpol drops",
+        "calpol 100 drops",
+        "p-100 drops",
+        "p 100 drops"
+      ],
+      "formulation": "drops",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": null,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerMl": 100
+        }
+      ]
+    },
+    {
+      "id": "calpol_paediatric_syrup_120",
+      "displayName": "Calpol Paediatric Suspension (120 mg/5 mL)",
+      "aliases": [
+        "calpol 120",
+        "calpol paediatric suspension",
+        "calpol pediatric syrup",
+        "calpol syrup 120",
+        "calpol 120mg/5ml",
+        "p-120 syrup"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": null,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerMl": 24
+        }
+      ]
+    },
+    {
+      "id": "calpol_paediatric_syrup_250",
+      "displayName": "Calpol Paediatric Suspension 250 (250 mg/5 mL)",
+      "aliases": [
+        "calpol 250",
+        "calpol 250 syrup",
+        "calpol 250 suspension",
+        "calpol 250mg/5ml",
+        "p-250 syrup"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": null,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerMl": 50
+        }
+      ]
+    },
+    {
+      "id": "crocin_drops_100",
+      "displayName": "Crocin Baby Drops (100 mg/mL)",
+      "aliases": [
+        "crocin drops",
+        "crocin baby drops",
+        "crocin paediatric drops",
+        "crocin pediatric drops",
+        "crocin 100 drops"
+      ],
+      "formulation": "drops",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": null,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerMl": 100
+        }
+      ]
+    },
+    {
+      "id": "cpm_pe_pcm_cold_syrup",
+      "displayName": "CPM + Phenylephrine + Paracetamol Cold Syrup (Sinarest New / Wikoryl / Maxtra / Solvin Cold)",
+      "aliases": [
+        "sinarest new",
+        "sinarest syrup",
+        "wikoryl",
+        "wikoryl syrup",
+        "maxtra",
+        "maxtra syrup",
+        "solvin cold",
+        "solvin cold syrup"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": true,
+      "restrictedUnderMonths": 48,
+      "regulatoryRef": "MoHFW/CDSCO S.O. 4595(E) Aug 2026",
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerMl": 25
+        },
+        {
+          "name": "phenylephrine",
+          "mgPerMl": 1
+        },
+        {
+          "name": "chlorpheniramine",
+          "mgPerMl": 0.4
+        }
+      ]
+    },
+    {
+      "id": "cpm_pe_cold_drops",
+      "displayName": "CPM + Phenylephrine Oral Drops (Sinarest Drops / Wikoryl Drops)",
+      "aliases": [
+        "sinarest drops",
+        "sinarest oral drops",
+        "wikoryl drops",
+        "maxtra drops",
+        "solvin cold drops"
+      ],
+      "formulation": "drops",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": true,
+      "restrictedUnderMonths": 48,
+      "regulatoryRef": "MoHFW/CDSCO S.O. 4595(E) Aug 2026",
+      "ingredients": [
+        {
+          "name": "phenylephrine",
+          "mgPerMl": 2.5
+        },
+        {
+          "name": "chlorpheniramine",
+          "mgPerMl": 1
+        }
+      ]
+    },
+    {
+      "id": "dolo_650_tablet",
+      "displayName": "Dolo-650 Tablet (Paracetamol 650 mg)",
+      "aliases": [
+        "dolo 650",
+        "dolo-650",
+        "dolo 650mg",
+        "dolo 650 tablet"
+      ],
+      "formulation": "tablet",
+      "adultFormulation": true,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 144,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerTablet": 650
+        }
+      ]
+    },
+    {
+      "id": "crocin_650_tablet",
+      "displayName": "Crocin 650 Tablet (Paracetamol 650 mg)",
+      "aliases": [
+        "crocin 650",
+        "crocin-650",
+        "crocin advance 650",
+        "crocin 650 tablet"
+      ],
+      "formulation": "tablet",
+      "adultFormulation": true,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 144,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "paracetamol",
+          "mgPerTablet": 650
+        }
+      ]
+    },
+    {
+      "id": "ibugesic_plus_syrup",
+      "displayName": "Ibugesic Plus Suspension (Ibuprofen 100 mg + Paracetamol 162.5 mg / 5 mL)",
+      "aliases": [
+        "ibugesic plus",
+        "ibugesic plus syrup",
+        "ibugesic plus suspension",
+        "combiflam suspension"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 6,
+      "regulatoryRef": "Contraindicated under 6 months (ibuprofen)",
+      "ingredients": [
+        {
+          "name": "ibuprofen",
+          "mgPerMl": 20
+        },
+        {
+          "name": "paracetamol",
+          "mgPerMl": 32.5
+        }
+      ]
+    },
+    {
+      "id": "combiflam_tablet",
+      "displayName": "Combiflam Tablet (Ibuprofen 400 mg + Paracetamol 325 mg)",
+      "aliases": [
+        "combiflam",
+        "combiflam tablet",
+        "combiflam tab"
+      ],
+      "formulation": "tablet",
+      "adultFormulation": true,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 144,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "ibuprofen",
+          "mgPerTablet": 400
+        },
+        {
+          "name": "paracetamol",
+          "mgPerTablet": 325
+        }
+      ]
+    },
+    {
+      "id": "meftal_p_suspension",
+      "displayName": "Meftal-P Suspension (Mefenamic Acid 100 mg/5 mL)",
+      "aliases": [
+        "meftal p",
+        "meftal-p",
+        "meftal p suspension",
+        "meftal-p suspension",
+        "meftal p syrup"
+      ],
+      "formulation": "suspension",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 6,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "mefenamic_acid",
+          "mgPerMl": 20
+        }
+      ]
+    },
+    {
+      "id": "cetirizine_syrup_5",
+      "displayName": "Cetirizine Paediatric Syrup (5 mg/5 mL)",
+      "aliases": [
+        "cetirizine syrup",
+        "cetzine syrup",
+        "okacet syrup",
+        "zyrtec syrup",
+        "alerid syrup"
+      ],
+      "formulation": "syrup",
+      "adultFormulation": false,
+      "splittable": false,
+      "containsCpmPeFdc": false,
+      "restrictedUnderMonths": 24,
+      "regulatoryRef": null,
+      "ingredients": [
+        {
+          "name": "cetirizine",
+          "mgPerMl": 1
+        }
+      ]
+    }
+  ]
+}

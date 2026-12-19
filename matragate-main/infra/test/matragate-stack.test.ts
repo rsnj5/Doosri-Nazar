@@ -1,0 +1,140 @@
+import * as cdk from 'aws-cdk-lib';
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
+import { AwsSolutionsChecks } from 'cdk-nag';
+import { MatraGateStack } from '../lib/matragate-stack';
+
+function buildSynthesizedStack() {
+  const app = new cdk.App();
+  const stack = new MatraGateStack(app, 'MatraGateStack', {
+    env: { account: '123456789012', region: 'ap-south-1' },
+  });
+  const nagPlugin = new AwsSolutionsChecks(app, {
+    verbose: true,
+    writeSuppressionsToCloudFormation: true,
+  });
+  cdk.Validations.of(app).addPlugins(nagPlugin);
+  const template = Template.fromStack(stack);
+  const nagReport = nagPlugin.validateScope(stack);
+  return { app, stack, template, nagReport };
+}
+
+describe('MatraGateStack (REQ-12, REQ-13)', () => {
+  const { stack, template, nagReport } = buildSynthesizedStack();
+
+  test('provisions DynamoDB MatraGateLedger with PAY_PER_REQUEST, PITR, and TTL', () => {
+    template.hasResourceProperties('AWS::DynamoDB::Table', {
+      TableName: 'MatraGateLedger',
+      BillingMode: 'PAY_PER_REQUEST',
+      PointInTimeRecoverySpecification: {
+        PointInTimeRecoveryEnabled: true,
+      },
+      TimeToLiveSpecification: {
+        AttributeName: 'ttl',
+        Enabled: true,
+      },
+    });
+  });
+
+  test('provisions ARM64 Python 3.12 Lambda with X-Ray Active tracing', () => {
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'MatraGateApiFunction',
+      Runtime: 'python3.12',
+      Architectures: ['arm64'],
+      TracingConfig: {
+        Mode: 'Active',
+      },
+    });
+  });
+
+  test('provisions SSM Parameter Store kill switch defaulting to false', () => {
+    template.hasResourceProperties('AWS::SSM::Parameter', {
+      Name: '/matragate/prod/kill-switch',
+      Type: 'String',
+      Value: 'false',
+    });
+  });
+
+  test('provisions CloudWatch Alarm with TreatMissingData=breaching', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'MatraGate/Safety',
+      MetricName: 'PolicyEvaluationError',
+      TreatMissingData: 'breaching',
+    });
+  });
+
+  test('provisions private S3 scan bucket blocking all public access with 1-day lifecycle', () => {
+    template.hasResourceProperties('AWS::S3::Bucket', {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+      LifecycleConfiguration: {
+        Rules: Match.arrayWith([
+          Match.objectLike({
+            ExpirationInDays: 1,
+            Status: 'Enabled',
+          }),
+        ]),
+      },
+    });
+  });
+
+  test('provisions CloudFront distribution with HTTPS redirect and TLSv1.2_2021', () => {
+    template.hasResourceProperties('AWS::CloudFront::Distribution', {
+      DistributionConfig: Match.objectLike({
+        DefaultRootObject: 'index.html',
+        DefaultCacheBehavior: Match.objectLike({
+          ViewerProtocolPolicy: 'redirect-to-https',
+        }),
+      }),
+    });
+  });
+
+  test('provisions EventBridge audit rule for HighSeverityDoseDenied', () => {
+    template.hasResourceProperties('AWS::Events::Rule', {
+      EventPattern: {
+        source: ['matragate.safety'],
+        'detail-type': ['HighSeverityDoseDenied'],
+      },
+    });
+  });
+
+  test('wires all 8 OpenAPI route bindings on HTTP API Gateway', () => {
+    const expectedRoutes = [
+      'GET /v1/health',
+      'PUT /v1/families/{familyId}/children/{childId}',
+      'GET /v1/families/{familyId}/children/{childId}/ledger',
+      'GET /v1/families/{familyId}/cabinet',
+      'POST /v1/families/{familyId}/cabinet',
+      'DELETE /v1/families/{familyId}/cabinet/{productId}',
+      'POST /v1/evaluate',
+      'POST /v1/doses/commit',
+    ];
+    for (const routeKey of expectedRoutes) {
+      template.hasResourceProperties('AWS::ApiGatewayV2::Route', {
+        RouteKey: routeKey,
+      });
+    }
+  });
+
+  test('provisions zero idle-cost infrastructure (no NAT Gateway, RDS, EKS, or OpenSearch)', () => {
+    template.resourceCountIs('AWS::EC2::NatGateway', 0);
+    template.resourceCountIs('AWS::RDS::DBInstance', 0);
+    template.resourceCountIs('AWS::RDS::DBCluster', 0);
+    template.resourceCountIs('AWS::EKS::Cluster', 0);
+    template.resourceCountIs('AWS::OpenSearchService::Domain', 0);
+    template.resourceCountIs('AWS::OpenSearchServerless::Collection', 0);
+  });
+
+  test('has zero unsuppressed cdk-nag AwsSolutions violations or errors', () => {
+    expect(nagReport.violations).toEqual([]);
+    expect(nagReport.success).toBe(true);
+    const errors = Annotations.fromStack(stack).findError(
+      '*',
+      Match.stringLikeRegexp('AwsSolutions-.*'),
+    );
+    expect(errors).toEqual([]);
+  });
+});
