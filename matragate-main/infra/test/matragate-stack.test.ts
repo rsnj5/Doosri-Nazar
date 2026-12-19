@@ -165,6 +165,13 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
         ]),
       }),
     });
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({ Sid: 'NotifyPartnerOfLoggedDose', Action: 'lambda:InvokeFunction' }),
+        ]),
+      }),
+    });
     // No secret value is ever placed in the template.
     expect(JSON.stringify(template.toJSON())).not.toMatch(/BEGIN (EC )?PRIVATE KEY/);
   });

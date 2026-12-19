@@ -416,6 +416,13 @@ export class MatraGateStack extends cdk.Stack {
     );
     lambdaRole.addToPolicy(
       new iam.PolicyStatement({
+        sid: 'NotifyPartnerOfLoggedDose',
+        actions: ['lambda:InvokeFunction'],
+        resources: [this.pushSenderFunction.functionArn],
+      }),
+    );
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
         sid: 'PassSchedulerRole',
         actions: ['iam:PassRole'],
         resources: [schedulerRole.roleArn],

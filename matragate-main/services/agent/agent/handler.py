@@ -21,7 +21,7 @@ from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
 from .auth import auth_required, caller, family_for_request, is_member
 from .label_metadata import corroborate_expiry, parse_pack_size
-from .push import cancel_reminder_push, schedule_reminder_push
+from .push import cancel_reminder_push, notify_dose_logged, schedule_reminder_push
 from .tokens import issue_cabinet_token, issue_eval_token, verify_cabinet_token
 from .voice import build_explanation_text, synthesize_voice_explanation
 
@@ -1280,6 +1280,7 @@ def handle_event(
     polly_client: Any = None,
     events_client: Any = None,
     scheduler_client: Any = None,
+    lambda_client: Any = None,
     now_epoch_sec: int | None = None,
 ) -> dict[str, Any]:
     """Testable entrypoint supporting explicit client injection."""
@@ -1411,12 +1412,22 @@ def handle_event(
         )
 
     if method == "POST" and path == "/v1/doses/commit":
-        return _handle_commit(
+        resp = _handle_commit(
             body,
             ledger_client=active_ledger,
             ssm_client=ssm_client,
             now_epoch_sec=now_epoch_sec,
         )
+        if resp["statusCode"] == 201 and user is not None:
+            # Let the other parent's phones know (REQ-16.6); best effort, never blocks the log.
+            notify_dose_logged(
+                str(body["familyId"]),
+                str(body["childId"]),
+                json.loads(resp["body"])["doseId"],
+                user["userId"],
+                client=lambda_client,
+            )
+        return resp
 
     return _error_response(404, "NOT_FOUND", f"No route for {method} {path}")
 

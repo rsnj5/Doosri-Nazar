@@ -223,3 +223,71 @@ def test_real_web_push_payload_is_encrypted_for_the_phone(monkeypatch: pytest.Mo
     assert b"Calpol" not in captured["data"]
     plain = http_ece.decrypt(captured["data"], private_key=phone_key, auth_secret=auth_secret, version="aes128gcm")
     assert json.loads(plain) == message
+
+
+def test_partner_gets_dose_logged_push_but_not_the_parent_who_logged_it(
+    ledger: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REMINDER_SENDER_ARN", "arn:aws:lambda:ap-south-1:123456789012:function:MatraGatePushSender")
+    mom_phone = SUB
+    dad_phone = {"endpoint": "https://web.push.apple.com/dad", "keys": {"p256dh": "k", "auth": "a"}}
+    ledger.save_push_subscription(FAM, "mom-sub", mom_phone)
+    ledger.save_push_subscription(FAM, "dad-sub", dad_phone)
+
+    assert _call(ledger, "PUT", f"/v1/families/{FAM}/children/{CHILD}", {"name": "Aarav", "ageMonths": 28, "weightKg": 13.0})[0] == 200
+    status, ev = _call(ledger, "POST", "/v1/evaluate", {
+        "familyId": FAM, "childId": CHILD, "caregiverId": "Mom", "demoScenarioId": "safe_syrup_5ml",
+        "proposedAmount": 5, "proposedUnit": "ml", "language": "en",
+    })
+    assert status == 200 and ev["verdict"] == "ALLOW", ev
+
+    invoked: list[dict[str, Any]] = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs: Any) -> dict:
+            invoked.append(kwargs)
+            return {"StatusCode": 202}
+
+    resp = handler.handle_event(
+        _event("POST", "/v1/doses/commit", {
+            "familyId": FAM, "childId": CHILD, "caregiverId": "Mom", "evalToken": ev["evalToken"],
+            "expectedVersion": ev["expectedVersion"], "idempotencyKey": "idem-push-0001",
+        }, "mom-sub"),
+        ledger_client=ledger, lambda_client=FakeLambda(), now_epoch_sec=NOW,
+    )
+    assert resp["statusCode"] == 201, resp["body"]
+    dose_id = json.loads(resp["body"])["doseId"]
+    assert len(invoked) == 1 and invoked[0]["InvocationType"] == "Event"
+    payload = json.loads(invoked[0]["Payload"])
+    assert payload == {"type": "dose_logged", "familyId": FAM, "childId": CHILD, "doseId": dose_id, "byUserId": "mom-sub"}
+
+    delivered: list[tuple[str, dict]] = []
+    result = push.deliver_dose_logged(
+        ledger, FAM, CHILD, dose_id, "mom-sub", lambda sub, msg: delivered.append((sub["endpoint"], msg)),
+        now_epoch_sec=NOW + 5,
+    )
+    assert result["sent"] == 1
+    assert [e for e, _ in delivered] == [dad_phone["endpoint"]]
+    body = delivered[0][1]["body"]
+    assert body.startswith("Mom just logged") and "5 ml" in body
+    assert "before giving any other medicine" in body
+
+
+def test_failed_commit_sends_no_dose_logged_push(ledger: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REMINDER_SENDER_ARN", "arn:aws:lambda:ap-south-1:123456789012:function:MatraGatePushSender")
+    invoked: list[dict] = []
+
+    class FakeLambda:
+        def invoke(self, **kwargs: Any) -> dict:
+            invoked.append(kwargs)
+            return {}
+
+    resp = handler.handle_event(
+        _event("POST", "/v1/doses/commit", {
+            "familyId": FAM, "childId": CHILD, "caregiverId": "Mom", "evalToken": "forged",
+            "expectedVersion": 0, "idempotencyKey": "idem-push-0002",
+        }, "mom-sub"),
+        ledger_client=ledger, lambda_client=FakeLambda(), now_epoch_sec=NOW,
+    )
+    assert resp["statusCode"] != 201
+    assert invoked == []

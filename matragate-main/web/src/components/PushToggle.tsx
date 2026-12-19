@@ -47,8 +47,8 @@ export function PushToggle({ familyId }: { familyId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>
             {state === "on"
-              ? "This phone gets a notification when a reminder is due, even if the app is closed."
-              : "Get a notification on this phone when a reminder is due."}
+              ? "This phone gets a notification when a reminder is due or your partner logs a dose, even if the app is closed."
+              : "Get a notification on this phone when a reminder is due or your partner logs a dose."}
           </span>
           <button
             type="button"

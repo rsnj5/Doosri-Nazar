@@ -1,4 +1,4 @@
-"""Reminder push notifications (REQ-16).
+"""Reminder and "partner logged a dose" push notifications (REQ-16).
 
 When a parent sets a next-dose reminder, the API creates a one-time
 EventBridge Scheduler schedule that invokes the push sender Lambda at the due
@@ -94,6 +94,51 @@ def reminder_message(reminder: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def dose_logged_message(dose: dict[str, Any]) -> dict[str, Any]:
+    amount = dose.get("proposedAmount")
+    unit = dose.get("proposedUnit")
+    amount_text = f"{amount:g} {unit}" if isinstance(amount, (int, float)) and unit else ""
+    who = str(dose.get("caregiverId") or "Your partner")
+    what = f"{dose.get('displayName', 'a medicine')} {amount_text}".strip()
+    return {
+        "title": "Dose logged",
+        "body": f"{who} just logged {what}. Check MatraGate before giving any other medicine.",
+        "tag": f"dose-{dose['doseId']}",
+        "url": "/",
+    }
+
+
+def notify_dose_logged(
+    family_id: str, child_id: str, dose_id: str, by_user_id: str, *, client: Any = None
+) -> bool:
+    """Best-effort async invoke of the push sender; the dose is already logged either way."""
+    target = os.getenv("REMINDER_SENDER_ARN", "").strip()
+    if not target:
+        return False
+    try:
+        if client is None:
+            import boto3
+
+            client = boto3.client("lambda", region_name=os.getenv("AWS_REGION", "ap-south-1"))
+        client.invoke(
+            FunctionName=target,
+            InvocationType="Event",
+            Payload=json.dumps(
+                {
+                    "type": "dose_logged",
+                    "familyId": family_id,
+                    "childId": child_id,
+                    "doseId": dose_id,
+                    "byUserId": by_user_id,
+                }
+            ).encode("utf-8"),
+        )
+        return True
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not queue the dose-logged notification")
+        return False
+
+
 class PushGone(Exception):
     """The push service says this subscription no longer exists (HTTP 404/410)."""
 
@@ -131,21 +176,18 @@ def webpush_sender(private_key: str, subject: str) -> Callable[[dict[str, Any], 
     return send
 
 
-def deliver_reminder(
+def _send_to(
     ledger_client: Any,
     family_id: str,
-    child_id: str,
-    reminder_id: str,
+    message: dict[str, Any],
     send: Callable[[dict[str, Any], dict[str, Any]], None],
+    *,
+    skip_user_id: str | None = None,
 ) -> dict[str, Any]:
-    reminder = ledger_client.get_reminder(family_id, child_id, reminder_id)
-    if reminder is None:
-        return {"sent": 0, "skipped": "NOT_FOUND"}
-    if reminder.get("status") != "pending":
-        return {"sent": 0, "skipped": "ALREADY_RESOLVED"}
-    message = reminder_message(reminder)
     sent = failed = removed = 0
     for sub in ledger_client.list_push_subscriptions(family_id):
+        if skip_user_id and sub.get("userId") == skip_user_id:
+            continue
         try:
             send(sub, message)
             sent += 1
@@ -158,17 +200,55 @@ def deliver_reminder(
     return {"sent": sent, "failed": failed, "removedExpired": removed}
 
 
+def deliver_dose_logged(
+    ledger_client: Any,
+    family_id: str,
+    child_id: str,
+    dose_id: str,
+    by_user_id: str,
+    send: Callable[[dict[str, Any], dict[str, Any]], None],
+    *,
+    now_epoch_sec: int | None = None,
+) -> dict[str, Any]:
+    """Tell the other parent's phones; never the phones of the parent who logged it."""
+    from . import deps
+
+    ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now_epoch_sec)
+    dose = next((d for d in ledger.get("doses") or [] if d.get("doseId") == dose_id), None)
+    if dose is None:
+        return {"sent": 0, "skipped": "NOT_FOUND"}
+    return _send_to(ledger_client, family_id, dose_logged_message(dose), send, skip_user_id=by_user_id)
+
+
+def deliver_reminder(
+    ledger_client: Any,
+    family_id: str,
+    child_id: str,
+    reminder_id: str,
+    send: Callable[[dict[str, Any], dict[str, Any]], None],
+) -> dict[str, Any]:
+    reminder = ledger_client.get_reminder(family_id, child_id, reminder_id)
+    if reminder is None:
+        return {"sent": 0, "skipped": "NOT_FOUND"}
+    if reminder.get("status") != "pending":
+        return {"sent": 0, "skipped": "ALREADY_RESOLVED"}
+    return _send_to(ledger_client, family_id, reminder_message(reminder), send)
+
+
 def sender_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
-    """Lambda entrypoint invoked by EventBridge Scheduler."""
+    """Lambda entrypoint: reminders (EventBridge Scheduler) and dose-logged events (async invoke)."""
     from . import deps
 
     family_id = str(event["familyId"])
     child_id = str(event["childId"])
-    reminder_id = str(event["reminderId"])
     ledger_client = deps.create_default_ledger_client()
     subject = os.getenv("VAPID_SUBJECT", "mailto:alerts@example.invalid")
-    result = deliver_reminder(
-        ledger_client, family_id, child_id, reminder_id, webpush_sender(_vapid_private_key(), subject)
-    )
+    send = webpush_sender(_vapid_private_key(), subject)
+    if event.get("type") == "dose_logged":
+        result = deliver_dose_logged(
+            ledger_client, family_id, child_id, str(event["doseId"]), str(event.get("byUserId") or ""), send
+        )
+    else:
+        result = deliver_reminder(ledger_client, family_id, child_id, str(event["reminderId"]), send)
     logger.info("Reminder push result: %s", result)
     return result
