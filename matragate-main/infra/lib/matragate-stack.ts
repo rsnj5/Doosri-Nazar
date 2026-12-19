@@ -623,6 +623,14 @@ export class MatraGateStack extends cdk.Stack {
       value: `https://${this.pwaDistribution.distributionDomainName}`,
       description: 'CloudFront HTTPS URL for MATRAGATE PWA',
     });
+    new cdk.CfnOutput(this, 'PwaBucketName', {
+      value: this.pwaBucket.bucketName,
+      description: 'Upload the built PWA here: aws s3 sync web/dist s3://<PwaBucketName> --delete',
+    });
+    new cdk.CfnOutput(this, 'PwaDistributionId', {
+      value: this.pwaDistribution.distributionId,
+      description: 'Invalidate after each upload: aws cloudfront create-invalidation --paths "/*"',
+    });
     new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
     new cdk.CfnOutput(this, 'UserPoolClientId', {
       value: this.userPoolClient.userPoolClientId,
