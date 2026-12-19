@@ -19,6 +19,7 @@ from .corroboration import corroborate_extraction
 from .demo_scenarios import get_demo_scenario
 from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
+from .auth import auth_required, caller, family_for_request, is_member
 from .label_metadata import corroborate_expiry, parse_pack_size
 from .tokens import issue_cabinet_token, issue_eval_token, verify_cabinet_token
 from .voice import build_explanation_text, synthesize_voice_explanation
@@ -1182,6 +1183,54 @@ def _handle_commit(
         raise
 
 
+def _handle_me(ledger_client: Any, user: dict[str, str]) -> dict[str, Any]:
+    lister = getattr(ledger_client, "list_user_families", None)
+    families = lister(user["userId"]) if lister else []
+    return _json_response(200, {**user, "families": families})
+
+
+def _handle_create_family(ledger_client: Any, user: dict[str, str], *, now_epoch_sec: int | None) -> dict[str, Any]:
+    from ledger.membership import new_family_id
+
+    adder = getattr(ledger_client, "add_family_member", None)
+    if adder is None:
+        return _error_response(503, "MEMBERSHIP_UNAVAILABLE", "Family accounts are not available right now.")
+    family_id = new_family_id()
+    member = adder(
+        family_id, user["userId"], email=user["email"], display_name=user["displayName"],
+        role="owner", now_epoch_sec=now_epoch_sec,
+    )
+    return _json_response(201, {"familyId": family_id, "member": member})
+
+
+def _handle_create_invite(
+    ledger_client: Any, family_id: str, user: dict[str, str], *, now_epoch_sec: int | None
+) -> dict[str, Any]:
+    creator = getattr(ledger_client, "create_invite", None)
+    if creator is None:
+        return _error_response(503, "MEMBERSHIP_UNAVAILABLE", "Invites are not available right now.")
+    invite = creator(family_id, user["userId"], now_epoch_sec=now_epoch_sec)
+    return _json_response(201, {k: invite[k] for k in ("code", "familyId", "expiresAt")})
+
+
+def _handle_accept_invite(
+    ledger_client: Any, code: str, user: dict[str, str], *, now_epoch_sec: int | None
+) -> dict[str, Any]:
+    from ledger.membership import InviteError
+
+    accept = getattr(ledger_client, "accept_invite", None)
+    if accept is None:
+        return _error_response(503, "MEMBERSHIP_UNAVAILABLE", "Invites are not available right now.")
+    try:
+        member = accept(
+            code, user["userId"], email=user["email"], display_name=user["displayName"],
+            now_epoch_sec=now_epoch_sec,
+        )
+    except InviteError as exc:
+        return _error_response(404, "INVITE_INVALID", str(exc))
+    return _json_response(200, {"familyId": member["familyId"], "member": member})
+
+
 def handle_event(
     event: dict[str, Any],
     *,
@@ -1209,6 +1258,35 @@ def handle_event(
     if method == "GET" and path == "/v1/health":
         return _handle_health(ssm_client=ssm_client)
 
+    if method == "GET" and path == "/v1/catalog":
+        return _handle_catalog(event)
+
+    user = caller(event)
+    if path == "/v1/me" or path == "/v1/families" or path.startswith("/v1/invites/") or (
+        method == "POST" and re.fullmatch(r"/v1/families/[^/]+/invites", path)
+    ):
+        if user is None:
+            return _error_response(401, "UNAUTHENTICATED", "Sign in first.")
+    family_in_scope = family_for_request(method, path, body)
+    if family_in_scope is not None and (auth_required() or user is not None):
+        if user is None:
+            return _error_response(401, "UNAUTHENTICATED", "Sign in first.")
+        if not family_in_scope or not is_member(active_ledger, family_in_scope, user["userId"]):
+            return _error_response(
+                403, "NOT_A_FAMILY_MEMBER", "You are not a member of this family. Ask your partner for an invite."
+            )
+
+    if method == "GET" and path == "/v1/me":
+        return _handle_me(active_ledger, user)
+    if method == "POST" and path == "/v1/families":
+        return _handle_create_family(active_ledger, user, now_epoch_sec=now_epoch_sec)
+    m_invite_create = re.fullmatch(r"/v1/families/([^/]+)/invites", path)
+    if method == "POST" and m_invite_create:
+        return _handle_create_invite(active_ledger, m_invite_create.group(1), user, now_epoch_sec=now_epoch_sec)
+    m_invite_accept = re.fullmatch(r"/v1/invites/([A-Za-z0-9]{6,20})/accept", path)
+    if method == "POST" and m_invite_accept:
+        return _handle_accept_invite(active_ledger, m_invite_accept.group(1), user, now_epoch_sec=now_epoch_sec)
+
     m_child = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)", path)
     if method == "PUT" and m_child:
         return _handle_upsert_child(active_ledger, m_child.group(1), m_child.group(2), body)
@@ -1218,9 +1296,6 @@ def handle_event(
         return _handle_get_ledger(
             active_ledger, m_ledger.group(1), m_ledger.group(2), now_epoch_sec=now_epoch_sec
         )
-
-    if method == "GET" and path == "/v1/catalog":
-        return _handle_catalog(event)
 
     m_scan = re.fullmatch(r"/v1/families/([^/]+)/cabinet/scan", path)
     if method == "POST" and m_scan:

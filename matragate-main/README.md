@@ -39,7 +39,7 @@ These are the usual pediatric weight-based limits in standard references (e.g. B
 
 ### Family sharing, cabinet and reminders
 
-- **One family, two phones:** open the app, tap **Share with your partner**, and send the link (`?family=…`). Both phones refresh every 5 seconds and on focus. Until real sign-in is added, anyone with the link can see and log doses for that family.
+- **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). The first parent taps **Create our family**; **Share with your partner** then makes a one-time invite link (`?invite=…`, valid 48 hours). The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
 - **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
 - **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it.
 - **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
@@ -55,7 +55,7 @@ These are the usual pediatric weight-based limits in standard references (e.g. B
 | **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
 | **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
 | **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
-| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-14`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 6 ADRs |
+| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-15`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 6 ADRs |
 
 ---
 
@@ -73,6 +73,14 @@ Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
 ./scripts/package_lambda.sh --install-deps
 (cd infra && npx cdk deploy)
 ```
+
+Then build the PWA against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` outputs from `cdk deploy`:
+
+```bash
+cd web && VITE_API_BASE_URL=<HttpApiEndpoint> VITE_COGNITO_CLIENT_ID=<UserPoolClientId> VITE_COGNITO_REGION=ap-south-1 npm run build
+```
+
+Without `VITE_API_BASE_URL` the PWA runs the offline simulator with no sign-in.
 
 ---
 

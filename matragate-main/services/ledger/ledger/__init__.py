@@ -7,10 +7,12 @@ from .client import (
     compute_cabinet_hazards,
 )
 from .errors import CaregiverRaceConflictError
+from .membership import InviteError
 
 __all__ = [
     "CaregiverRaceConflictError",
     "InMemoryLedgerClient",
+    "InviteError",
     "LedgerClient",
     "ReminderConflictError",
     "compute_cabinet_hazards",

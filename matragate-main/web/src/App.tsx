@@ -5,6 +5,7 @@ import {
   ApiCommitError,
   candidatesFromError,
   commitDose,
+  createInvite,
   createReminder,
   evaluateDose,
   getCabinet,
@@ -17,6 +18,8 @@ import {
   updateCabinetItem,
   upsertChildProfile,
 } from "./api";
+import { AUTH_ENABLED, currentEmail } from "./auth";
+import { AuthGate } from "./components/AuthGate";
 import { AwsProofHud } from "./components/AwsProofHud";
 import { ChildLedgerBar } from "./components/ChildLedgerBar";
 import { DisclaimerBar } from "./components/DisclaimerBar";
@@ -89,7 +92,32 @@ function defaultAmountFor(item: { formulation: string }): { amount: number; unit
 }
 
 export function App() {
-  const [{ familyId: FAMILY_ID, childId: CHILD_ID }] = useState(resolveFamilyAndChild);
+  if (AUTH_ENABLED) {
+    return (
+      <AuthGate>
+        {(familyId, onSignOut) => (
+          <FamilyApp familyId={familyId} childId={DEFAULT_CHILD_ID} onSignOut={onSignOut} />
+        )}
+      </AuthGate>
+    );
+  }
+  return <OfflineApp />;
+}
+
+function OfflineApp() {
+  const [{ familyId, childId }] = useState(resolveFamilyAndChild);
+  return <FamilyApp familyId={familyId} childId={childId} />;
+}
+
+function FamilyApp({
+  familyId: FAMILY_ID,
+  childId: CHILD_ID,
+  onSignOut,
+}: {
+  familyId: string;
+  childId: string;
+  onSignOut?: () => void;
+}) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [cabinet, setCabinet] = useState<CabinetResponse | null>(null);
@@ -152,18 +180,33 @@ export function App() {
 
   const handleShare = async () => {
     const url = new URL(window.location.href);
-    url.searchParams.set("family", FAMILY_ID);
+    url.search = "";
+    let note: string;
+    try {
+      if (AUTH_ENABLED) {
+        // Signed-in mode: a one-time invite code, valid 48 hours. The family ID alone grants nothing.
+        const invite = await createInvite(FAMILY_ID);
+        url.searchParams.set("invite", invite.code);
+        note = `Invite code ${invite.code} — works once, for 48 hours. Your partner signs in with their own account to join.`;
+      } else {
+        url.searchParams.set("family", FAMILY_ID);
+        note = "Link copied. Offline demo: anyone with this link can see and log doses.";
+      }
+    } catch (err) {
+      setShareMessage(err instanceof ApiCommitError ? err.message : "Could not create an invite.");
+      return;
+    }
     const link = url.toString();
     try {
       if (typeof navigator.share === "function") {
-        await navigator.share({ title: "MatraGate family ledger", text: "Our child's shared dose log", url: link });
-        setShareMessage("Shared.");
+        await navigator.share({ title: "MatraGate family ledger", text: "Join our child's shared dose log", url: link });
+        setShareMessage(note);
         return;
       }
       await navigator.clipboard.writeText(link);
-      setShareMessage("Link copied. Send it to your partner; anyone with this link can see and log doses.");
+      setShareMessage(note);
     } catch {
-      setShareMessage(`Copy this link: ${link}`);
+      setShareMessage(`${note} Link: ${link}`);
     }
   };
 
@@ -503,7 +546,13 @@ export function App() {
       <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <span>
-            Family <span className="font-mono text-slate-300">{FAMILY_ID}</span> · updates every {POLL_INTERVAL_MS / 1000}s
+            {AUTH_ENABLED ? <>Signed in as {currentEmail()} · </> : <>Family <span className="font-mono text-slate-300">{FAMILY_ID}</span> · </>}
+            updates every {POLL_INTERVAL_MS / 1000}s
+            {onSignOut && (
+              <button type="button" onClick={onSignOut} className="ml-2 underline">
+                Sign out
+              </button>
+            )}
           </span>
           <button
             type="button"

@@ -1,3 +1,4 @@
+import { AUTH_ENABLED, getIdToken } from "./auth";
 import { localSimulator } from "./simulator";
 import type {
   CabinetAddRequest,
@@ -54,10 +55,12 @@ function unwrapSim<T>(
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = AUTH_ENABLED ? await getIdToken() : null;
   const resp = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init?.headers ?? {}),
     },
   });
@@ -222,4 +225,34 @@ export async function resolveReminder(
     `/v1/families/${encodeURIComponent(familyId)}/children/${encodeURIComponent(childId)}/reminders/${encodeURIComponent(reminderId)}/resolve`,
     { method: "POST", body: JSON.stringify(input) }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Family membership (REQ-15, live AWS only)
+// ---------------------------------------------------------------------------
+
+export interface MeResponse {
+  userId: string;
+  email: string;
+  displayName: string;
+  families: { familyId: string; displayName?: string; role?: string; joinedAt?: string }[];
+}
+
+export async function getMe(): Promise<MeResponse> {
+  return fetchJson<MeResponse>("/v1/me");
+}
+
+export async function createFamily(): Promise<{ familyId: string }> {
+  return fetchJson<{ familyId: string }>("/v1/families", { method: "POST", body: "{}" });
+}
+
+export async function createInvite(familyId: string): Promise<{ code: string; familyId: string; expiresAt: string }> {
+  return fetchJson(`/v1/families/${encodeURIComponent(familyId)}/invites`, { method: "POST", body: "{}" });
+}
+
+export async function acceptInvite(code: string): Promise<{ familyId: string }> {
+  return fetchJson(`/v1/invites/${encodeURIComponent(code.trim().toUpperCase())}/accept`, {
+    method: "POST",
+    body: "{}",
+  });
 }

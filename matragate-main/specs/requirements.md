@@ -119,6 +119,13 @@
 - **REQ-14.2:** WHEN `context.has_unchecked_ingredient == true`, THE SYSTEM SHALL return `DENY` with reason code `NO_DOSE_RULE` and matched Cedar policy `forbid_unchecked_ingredient`, and the PWA SHALL show "Not checked — ask a pharmacist", never a pass.
 - **Verification:** Rust `cedar-policy-symcc` Theorem `T11_unchecked_ingredient_never_permitted` + `pytest` (Meftal-P, cetirizine, CPM+PE at 60 months) + `web/` test.
 
+### REQ-15 — Parent Sign-In and Family Separation
+- **REQ-15.1:** WHEN the stack is deployed, THE API SHALL require a Cognito-signed ID token (`Authorization: Bearer`) on every route except `GET /v1/health` and `GET /v1/catalog`, and SHALL return `401 UNAUTHENTICATED` without one.
+- **REQ-15.2:** WHEN a signed-in parent calls a family-scoped route (`/v1/families/{familyId}/…`, or `/v1/evaluate` and `/v1/doses/commit` with a `familyId` in the body), THE SYSTEM SHALL check the `FAMILY#…/MEMBER#…` record and return `403 NOT_A_FAMILY_MEMBER` if the caller is not a parent in that family. Family ids are server-generated (`POST /v1/families`), not typed in.
+- **REQ-15.3:** WHEN a parent shares the app with the other parent, THE SYSTEM SHALL issue a random invite code that expires after 48 hours and can be accepted only once (the invite is deleted in the same DynamoDB transaction that adds the member).
+- **REQ-15.4:** WHEN the PWA runs without an API (offline demo), THE PWA SHALL keep the local simulator and SHALL say that the `?family=` link is not protected.
+- **Verification:** `pytest` `test_auth_membership.py` (401, 403, single-use invite on moto) + CDK jest (authorizer on every private route) + `web/` `AuthGate.test.tsx`.
+
 ---
 
 ## 5. End-to-End Traceability Matrix
@@ -139,3 +146,4 @@
 | `REQ-12` | `infra/lib/matragate-stack.ts` | `infra/test/matragate-stack.test.ts` (`cdk-nag`) | P1 |
 | `REQ-13` | `openapi.yaml` (`/v1/families/{familyId}/cabinet`, `/cabinet/scan`, `/reminders`, `/v1/catalog`) | `services/ledger` + `services/agent/tests/test_cabinet_reminders_identification.py` + `web/` | P1, P3 |
 | `REQ-14` | `forbid_unchecked_ingredient` | `symcc::T11` + `pytest` | P2 |
+| `REQ-15` | `parentJwt` security scheme + `HttpUserPoolAuthorizer` + `FAMILY#/MEMBER#` items | `pytest` + CDK jest + `vitest` | P1 |

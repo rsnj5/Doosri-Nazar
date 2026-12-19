@@ -11,10 +11,14 @@ servers:
       apiId:
         default: local
 
+security:
+  - parentJwt: []
+
 paths:
   /v1/health:
     get:
       operationId: getHealth
+      security: []
       summary: Stack health, SSM kill-switch status, and formal proof digest
       responses:
         "200":
@@ -275,6 +279,7 @@ paths:
   /v1/catalog:
     get:
       operationId: searchCatalog
+      security: []
       summary: Curated catalog list, or spelling-tolerant search with ?q= ("dollo 650" finds Dolo 650)
       parameters:
         - name: q
@@ -343,7 +348,136 @@ paths:
               schema:
                 $ref: "#/components/schemas/CabinetResponse"
 
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Signed-in parent and the families they belong to (REQ-15)
+      security:
+        - parentJwt: []
+      responses:
+        "200":
+          description: Caller identity and family memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, families]
+                properties:
+                  userId:
+                    type: string
+                  email:
+                    type: string
+                  families:
+                    type: array
+                    items:
+                      type: object
+                      required: [familyId]
+                      properties:
+                        familyId:
+                          type: string
+                        role:
+                          type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /v1/families:
+    post:
+      operationId: createFamily
+      summary: Create a new family; the caller becomes its owner (REQ-15)
+      security:
+        - parentJwt: []
+      responses:
+        "201":
+          description: Family created with a server-generated id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [familyId]
+                properties:
+                  familyId:
+                    type: string
+                  member:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /v1/families/{familyId}/invites:
+    post:
+      operationId: createInvite
+      summary: One-time, 48-hour invite code so the other parent can join this family (REQ-15)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      responses:
+        "201":
+          description: Invite created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, familyId, expiresAt]
+                properties:
+                  code:
+                    type: string
+                  familyId:
+                    type: string
+                  expiresAt:
+                    type: integer
+                    description: Unix epoch seconds
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
+  /v1/invites/{code}/accept:
+    post:
+      operationId: acceptInvite
+      summary: Join a family with an invite code; each code works once (REQ-15)
+      security:
+        - parentJwt: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 6
+            maxLength: 32
+      responses:
+        "200":
+          description: Joined the family
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [familyId]
+                properties:
+                  familyId:
+                    type: string
+                  member:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: INVITE_INVALID (unknown, used or expired)
+
 components:
+  securitySchemes:
+    parentJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Cognito ID token of a signed-in parent. Required on every route except
+        /v1/health and /v1/catalog in the deployed stack. Family-scoped routes
+        also require the caller to be a member of that family (403 NOT_A_FAMILY_MEMBER).
+  responses:
+    Unauthenticated:
+      description: UNAUTHENTICATED (no or invalid sign-in token)
+    NotAFamilyMember:
+      description: NOT_A_FAMILY_MEMBER (signed in, but not a parent in this family)
   parameters:
     FamilyId:
       name: familyId

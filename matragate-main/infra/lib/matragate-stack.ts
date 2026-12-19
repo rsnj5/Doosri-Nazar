@@ -3,10 +3,12 @@ import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -26,6 +28,8 @@ export class MatraGateStack extends cdk.Stack {
   public readonly killSwitchParam: ssm.StringParameter;
   public readonly safetyAuditRule: events.Rule;
   public readonly policyEvaluationErrorAlarm: cloudwatch.Alarm;
+  public readonly userPool: cognito.UserPool;
+  public readonly userPoolClient: cognito.UserPoolClient;
 
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -42,6 +46,48 @@ export class MatraGateStack extends cdk.Stack {
       timeToLiveAttribute: 'ttl',
       encryption: dynamodb.TableEncryption.AWS_MANAGED,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    // 1b. Parent sign-in (REQ-15): Cognito user pool with email sign-in. API Gateway validates the
+    // ID token; the Lambda then checks that the caller is a member of the family in the request.
+    this.userPool = new cognito.UserPool(this, 'MatraGateParents', {
+      userPoolName: 'MatraGateParents',
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      standardAttributes: { email: { required: true, mutable: true } },
+      passwordPolicy: {
+        minLength: 10,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    this.userPoolClient = this.userPool.addClient('MatraGatePwaClient', {
+      userPoolClientName: 'MatraGatePwa',
+      generateSecret: false,
+      authFlows: { userPassword: true, userSrp: true },
+      preventUserExistenceErrors: true,
+      idTokenValidity: cdk.Duration.hours(1),
+      refreshTokenValidity: cdk.Duration.days(30),
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG2',
+      reason:
+        'Parents sign in at 2 AM to check a dose; MFA is offered as a later opt-in rather than forced. Accounts only hold their own family records.',
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG8',
+      reason:
+        'The Plus feature plan is paid per active user; the hackathon stack stays on Essentials with a strong password policy. Revisit before public launch.',
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG3',
+      reason:
+        'Cognito threat protection (Plus plan) is a paid feature; the hackathon stack keeps zero idle cost. Revisit before public launch.',
     });
 
     // 2. Centralized S3 access-log sink bucket (for ScanBucket, PwaBucket, and CloudFront)
@@ -250,6 +296,7 @@ export class MatraGateStack extends cdk.Stack {
         USE_AWS_POLLY: 'true',
         USE_AWS_EVENTBRIDGE: 'true',
         MIN_LOCK_SECONDS: '300',
+        MATRAGATE_AUTH_REQUIRED: 'true',
         POWERTOOLS_SERVICE_NAME: 'matragate',
         LOG_LEVEL: 'INFO',
       },
@@ -319,11 +366,20 @@ export class MatraGateStack extends cdk.Stack {
       this.apiFunction,
     );
 
+    const parentAuthorizer = new HttpUserPoolAuthorizer('ParentAuthorizer', this.userPool, {
+      userPoolClients: [this.userPoolClient],
+    });
+
     const routeDefinitions: Array<{
       path: string;
       methods: apigwv2.HttpMethod[];
+      isPublic?: boolean;
     }> = [
-      { path: '/v1/health', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/v1/health', methods: [apigwv2.HttpMethod.GET], isPublic: true },
+      { path: '/v1/me', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/v1/families', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/families/{familyId}/invites', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/invites/{code}/accept', methods: [apigwv2.HttpMethod.POST] },
       {
         path: '/v1/families/{familyId}/children/{childId}',
         methods: [apigwv2.HttpMethod.PUT],
@@ -352,7 +408,7 @@ export class MatraGateStack extends cdk.Stack {
         path: '/v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve',
         methods: [apigwv2.HttpMethod.POST],
       },
-      { path: '/v1/catalog', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/v1/catalog', methods: [apigwv2.HttpMethod.GET], isPublic: true },
       { path: '/v1/evaluate', methods: [apigwv2.HttpMethod.POST] },
       { path: '/v1/doses/commit', methods: [apigwv2.HttpMethod.POST] },
     ];
@@ -362,13 +418,16 @@ export class MatraGateStack extends cdk.Stack {
         path: def.path,
         methods: def.methods,
         integration: lambdaIntegration,
+        ...(def.isPublic ? {} : { authorizer: parentAuthorizer }),
       });
-      for (const route of routes) {
-        cdk.Validations.of(route).acknowledge({
-          id: 'AwsSolutions-APIG4',
-          reason:
-            'MATRAGATE household PWA uses frictionless familyId/caregiverId access without Cognito login; dose commits are guarded by Cedar authorization, HMAC-signed evalTokens, and DynamoDB conditional locking.',
-        });
+      if (def.isPublic) {
+        for (const route of routes) {
+          cdk.Validations.of(route).acknowledge({
+            id: 'AwsSolutions-APIG4',
+            reason:
+              'Public, read-only, family-agnostic routes (health check and the curated medicine catalog) hold no family data.',
+          });
+        }
       }
     }
 
@@ -447,6 +506,12 @@ export class MatraGateStack extends cdk.Stack {
       value: `https://${this.pwaDistribution.distributionDomainName}`,
       description: 'CloudFront HTTPS URL for MATRAGATE PWA',
     });
+    new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
+    new cdk.CfnOutput(this, 'UserPoolClientId', {
+      value: this.userPoolClient.userPoolClientId,
+      description: 'Set as VITE_COGNITO_CLIENT_ID when building the PWA',
+    });
+
     new cdk.CfnOutput(this, 'LedgerTableName', {
       value: this.ledgerTable.tableName,
     });

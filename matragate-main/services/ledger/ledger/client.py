@@ -22,6 +22,7 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
 from .errors import CaregiverRaceConflictError
+from .membership import DynamoMembershipMixin, InMemoryMembershipMixin
 
 _SERIALIZER = TypeSerializer()
 _DESERIALIZER = TypeDeserializer()
@@ -409,7 +410,7 @@ def _build_reminder(
     return item
 
 
-class LedgerClient:
+class LedgerClient(DynamoMembershipMixin):
     """Amazon DynamoDB single-table client for MATRAGATE family ledger & cabinet."""
 
     def __init__(
@@ -959,7 +960,7 @@ class LedgerClient:
         return self.list_cabinet(family_id)
 
 
-class InMemoryLedgerClient:
+class InMemoryLedgerClient(InMemoryMembershipMixin):
     """Thread-safe in-memory mirror of LedgerClient for offline/demo fallback mode."""
 
     def __init__(
