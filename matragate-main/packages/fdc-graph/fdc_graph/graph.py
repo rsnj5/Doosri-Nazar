@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import difflib
 import json
 import re
 from functools import lru_cache
@@ -151,6 +152,62 @@ def match_product(query_text: str) -> dict[str, Any] | None:
 
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return copy.deepcopy(candidates[0][2])
+
+
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _search_score(norm_query: str, candidate: str) -> float:
+    """Similarity of a typed query to one catalog name, tolerant of spelling slips."""
+    norm_cand = _normalize_text(candidate)
+    if not norm_cand:
+        return 0.0
+    if norm_query == norm_cand:
+        return 1.0
+    if norm_cand.startswith(norm_query) or f" {norm_query}" in f" {norm_cand}":
+        return 0.95
+    whole = difflib.SequenceMatcher(None, norm_query, norm_cand).ratio()
+    # Word-level: every query word should be close to some word in the candidate.
+    cand_words = norm_cand.split()
+    word_scores = [
+        max((difflib.SequenceMatcher(None, w, cw).ratio() for cw in cand_words), default=0.0)
+        for w in norm_query.split()
+    ]
+    words = sum(word_scores) / len(word_scores) if word_scores else 0.0
+    return max(whole, words)
+
+
+def search_products(query: str, limit: int = 8, min_score: float = 0.72) -> list[dict[str, Any]]:
+    """Spelling-tolerant catalog search ("dollo 650" finds "Dolo 650").
+
+    Numbers in the query must appear exactly in the product's name or aliases, so a typed
+    strength never silently matches a different strength (e.g. "dolo 650" never returns Dolo 500).
+    """
+    if not query or not isinstance(query, str):
+        return []
+    norm_query = _normalize_text(query)
+    if not norm_query:
+        return []
+    query_numbers = set(_NUMBER_RE.findall(norm_query))
+
+    scored: list[tuple[float, int, dict[str, Any]]] = []
+    for idx, product in enumerate(_load_default_catalog()["products"]):
+        names = [product["displayName"], *product["aliases"]]
+        if query_numbers:
+            name_numbers = {n for name in names for n in _NUMBER_RE.findall(_normalize_text(name))}
+            if not query_numbers <= name_numbers:
+                continue
+        best = max(_search_score(norm_query, name) for name in names)
+        if best >= min_score:
+            scored.append((best, -idx, product))
+
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [copy.deepcopy(p) for _, _, p in scored[: max(1, int(limit))]]
+
+
+def list_products() -> list[dict[str, Any]]:
+    """All curated catalog products (for the manual "pick from list" fallback)."""
+    return copy.deepcopy(_load_default_catalog()["products"])
 
 
 def _extract_mg_per_unit(item: dict[str, Any], is_tablet: bool) -> tuple[float | None, str]:

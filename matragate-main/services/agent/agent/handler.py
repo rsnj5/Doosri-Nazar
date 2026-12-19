@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
+import hashlib
 import json
 import logging
 import os
@@ -18,7 +19,8 @@ from .corroboration import corroborate_extraction
 from .demo_scenarios import get_demo_scenario
 from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
-from .tokens import issue_eval_token
+from .label_metadata import parse_expiry, parse_pack_size
+from .tokens import issue_cabinet_token, issue_eval_token, verify_cabinet_token
 from .voice import build_explanation_text, synthesize_voice_explanation
 
 try:
@@ -37,7 +39,7 @@ CORS_HEADERS = {
     "Content-Type": "application/json",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Amzn-Trace-Id",
-    "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
 }
 
 VALID_DEMO_SCENARIOS = {
@@ -49,6 +51,233 @@ VALID_DEMO_SCENARIOS = {
 
 _RUNTIME_LEDGER: Any = None
 _KILL_SWITCH_CACHE: dict[str, Any] = {"value": False, "expiresAt": 0.0}
+
+
+LIQUID_FORMULATIONS = {"drops", "syrup", "suspension"}
+TABLET_FORMULATIONS = {"tablet", "cut_blister"}
+MIN_INTERVAL_SECONDS = {"paracetamol": 4 * 3600, "ibuprofen": 6 * 3600}
+MAX_REMINDER_AHEAD_SECONDS = 48 * 3600
+IDENTIFICATION_LABELS = {
+    "label": "Verified from label",
+    "cabinet": "Matched to your cabinet",
+    "parent_confirmed": "Confirmed by you",
+    "unidentified": "Not identified",
+}
+
+
+def _iso(epoch_sec: int) -> str:
+    return datetime.fromtimestamp(int(epoch_sec), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_iso_epoch(value: Any) -> int | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp())
+
+
+def _composition_text(ingredients: list[dict[str, Any]], formulation: str) -> str:
+    parts: list[str] = []
+    for ing in ingredients:
+        name = str(ing.get("name") or "").replace("_", " ").title()
+        if ing.get("mgPerTablet") is not None:
+            parts.append(f"{name} {float(ing['mgPerTablet']):g} mg per tablet")
+        elif ing.get("mgPerMl") is not None:
+            per_ml = float(ing["mgPerMl"])
+            if formulation in ("syrup", "suspension"):
+                parts.append(f"{name} {per_ml * 5:g} mg per 5 mL")
+            else:
+                parts.append(f"{name} {per_ml:g} mg per mL")
+    return " + ".join(parts)
+
+
+def _catalog_public(product: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "productId": product["id"],
+        "displayName": product["displayName"],
+        "formulation": product["formulation"],
+        "composition": _composition_text(product.get("ingredients", []), product["formulation"]),
+        "ingredients": product.get("ingredients", []),
+        "containsCpmPeFdc": bool(product.get("containsCpmPeFdc", False)),
+        "restrictedUnderMonths": product.get("restrictedUnderMonths"),
+    }
+
+
+def _cabinet_item_from_catalog(product: dict[str, Any], *, added_by: str) -> dict[str, Any]:
+    return {
+        "productId": product["id"],
+        "displayName": product["displayName"],
+        "formulation": product["formulation"],
+        "containsCpmPeFdc": bool(product.get("containsCpmPeFdc", False)),
+        "restrictedUnderMonths": product.get("restrictedUnderMonths"),
+        "ingredients": [dict(i) for i in product.get("ingredients", [])],
+        "addedBy": added_by,
+        "source": "manual",
+        "adultFormulation": bool(product.get("adultFormulation", False)),
+        "splittable": bool(product.get("splittable", False)),
+    }
+
+
+def _cabinet_item_from_label(
+    corroborated: dict[str, Any],
+    catalog_product: dict[str, Any] | None,
+    textract_lines: list[str],
+) -> dict[str, Any]:
+    """Build a cabinet item from a label-verified scan (composition exactly as verified)."""
+    formulation = corroborated["formulation"]
+    is_tablet = formulation == "tablet"
+    ingredients = []
+    for ing in corroborated["ingredients"]:
+        mg = float(ing.get("mgPerUnit") or 0.0)
+        ingredients.append({"name": ing["name"], ("mgPerTablet" if is_tablet else "mgPerMl"): mg})
+    if catalog_product is not None:
+        product_id = str(catalog_product["id"])
+        display_name = str(catalog_product["displayName"])
+        restricted = catalog_product.get("restrictedUnderMonths")
+    else:
+        digest = hashlib.sha256(
+            json.dumps([corroborated["brandName"], ingredients], sort_keys=True).encode("utf-8")
+        ).hexdigest()[:8]
+        slug = re.sub(r"[^a-z0-9]+", "-", corroborated["brandName"].lower()).strip("-")[:40] or "medicine"
+        product_id = f"label-{slug}-{digest}"
+        display_name = corroborated["brandName"]
+        restricted = None
+    if corroborated["containsCpmPeFdc"]:
+        restricted = max(int(restricted or 0), 48)
+    item: dict[str, Any] = {
+        "productId": product_id,
+        "displayName": display_name,
+        "formulation": formulation,
+        "containsCpmPeFdc": bool(corroborated["containsCpmPeFdc"]),
+        "restrictedUnderMonths": restricted,
+        "ingredients": ingredients,
+        "source": "label",
+        "adultFormulation": bool(corroborated.get("adultFormulation", False)),
+        "splittable": bool(corroborated.get("splittable", False)),
+    }
+    expiry = parse_expiry(textract_lines)
+    if expiry:
+        item["expiry"] = expiry
+    pack = parse_pack_size(textract_lines, formulation)
+    if pack:
+        item.update(pack)
+        item["quantityRemaining"] = pack["packSize"]
+    return item
+
+
+def _corroborated_from_known_composition(
+    *,
+    display_name: str,
+    product_id: str,
+    formulation: str,
+    ingredients: list[dict[str, Any]],
+    contains_cpm_pe_fdc: bool,
+    adult_formulation: bool,
+    splittable: bool,
+) -> dict[str, Any]:
+    """Composition already known (cabinet item or parent-confirmed catalog product)."""
+    normalized = []
+    for ing in ingredients:
+        mg = ing.get("mgPerTablet") if ing.get("mgPerTablet") is not None else ing.get("mgPerMl")
+        if mg is None:
+            mg = ing.get("mgPerUnit")
+        entry: dict[str, Any] = {"name": str(ing["name"])}
+        if mg is not None and float(mg) > 0:
+            entry["mgPerUnit"] = float(mg)
+        normalized.append(entry)
+    names = {i["name"] for i in normalized}
+    complete = bool(normalized) and all("mgPerUnit" in i for i in normalized)
+    return {
+        "brandName": display_name,
+        "productId": product_id,
+        "formulation": formulation,
+        "labelCompleteness": "complete" if complete else "unreadable",
+        "confidencePct": 100 if complete else 0,
+        "labelVerified": complete,
+        "textractTokensMatched": [],
+        "ingredients": normalized,
+        "containsCpmPeFdc": bool(contains_cpm_pe_fdc or {"chlorpheniramine", "phenylephrine"} <= names),
+        "adultFormulation": bool(adult_formulation),
+        "splittable": bool(splittable),
+    }
+
+
+def _brand_query(brand_name: str) -> str:
+    text = re.sub(r"\([^)]*\)", " ", brand_name or "")
+    text = re.sub(r"(?i)\b(scissor|cut|blister|strip|tablet|tab|tablets|syrup|suspension|drops)\b", " ", text)
+    return " ".join(text.replace("-", " ").split())
+
+
+def _identification_candidates(
+    brand_name: str, cabinet_items: list[dict[str, Any]], limit: int = 6
+) -> list[dict[str, Any]]:
+    """Short list for the cut-strip picker: the family's cabinet first, then the catalog."""
+    query = _brand_query(brand_name)
+    if not query:
+        return []
+    catalog_hits = deps.catalog_search(query, limit=limit)
+    hit_ids = [p["id"] for p in catalog_hits]
+    out: list[dict[str, Any]] = []
+    first_word = query.split()[0].lower()
+    for item in cabinet_items:
+        words = re.sub(r"[^a-z0-9 ]+", " ", str(item.get("displayName", "")).lower()).split()
+        if item.get("productId") in hit_ids or (len(first_word) >= 3 and first_word in words):
+            out.append(
+                {
+                    "productId": item["productId"],
+                    "displayName": item["displayName"],
+                    "formulation": item["formulation"],
+                    "composition": _composition_text(item.get("ingredients", []), item["formulation"]),
+                    "source": "cabinet",
+                }
+            )
+    in_cabinet = {c["productId"] for c in out}
+    for product in catalog_hits:
+        if product["id"] not in in_cabinet:
+            out.append({**_catalog_public(product), "source": "catalog"})
+    for entry in out:
+        entry.pop("ingredients", None)
+        entry.pop("containsCpmPeFdc", None)
+        entry.pop("restrictedUnderMonths", None)
+    return out[:limit]
+
+
+def _next_eligible_at(doses: list[dict[str, Any]]) -> dict[str, str | None]:
+    """Earliest time each ruled ingredient may be given again (minimum gap only, not a schedule)."""
+    out: dict[str, str | None] = {}
+    for ingredient, gap in MIN_INTERVAL_SECONDS.items():
+        last: int | None = None
+        for dose in doses:
+            if float((dose.get("ingredientsMg") or {}).get(ingredient, 0) or 0) <= 0:
+                continue
+            epoch = dose.get("timestampEpochSec")
+            if epoch is None:
+                epoch = _parse_iso_epoch(dose.get("timestamp"))
+            if epoch is not None and (last is None or int(epoch) > last):
+                last = int(epoch)
+        out[ingredient] = _iso(last + gap) if last is not None else None
+    return out
+
+
+def _find_cabinet_item(ledger_client: Any, family_id: str, product_id: str) -> dict[str, Any] | None:
+    cabinet = deps.ledger_get_cabinet(ledger_client, family_id)
+    for item in cabinet.get("items", []):
+        if item.get("productId") == product_id:
+            return item
+    return None
+
+
+def _unit_mismatch(formulation: str, unit: str) -> str | None:
+    if formulation in LIQUID_FORMULATIONS and unit != "ml":
+        return f"{formulation} is measured in mL, not tablets"
+    if formulation in TABLET_FORMULATIONS and unit != "tablet":
+        return "tablets are counted in tablets, not mL"
+    return None
 
 
 def get_ledger_client() -> Any:
@@ -268,10 +497,77 @@ def _handle_upsert_child(ledger_client: Any, family_id: str, child_id: str, body
     return _json_response(200, profile)
 
 
-def _handle_get_ledger(ledger_client: Any, family_id: str, child_id: str) -> dict[str, Any]:
-    data = deps.ledger_get_child_ledger(ledger_client, family_id, child_id)
+def _handle_get_ledger(
+    ledger_client: Any, family_id: str, child_id: str, *, now_epoch_sec: int | None = None
+) -> dict[str, Any]:
+    data = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now_epoch_sec)
+    doses_with_epoch = data.get("_dosesWithEpoch") or data.get("doses") or []
     cleaned = {k: v for k, v in data.items() if not str(k).startswith("_")}
+    cleaned.setdefault("reminders", [])
+    cleaned["nextEligibleAt"] = _next_eligible_at(doses_with_epoch)
     return _json_response(200, cleaned)
+
+
+def _handle_catalog(event: dict[str, Any]) -> dict[str, Any]:
+    params = event.get("queryStringParameters") or {}
+    query = str(params.get("q") or "").strip()[:80]
+    products = deps.catalog_search(query, limit=8) if query else deps.catalog_list()
+    return _json_response(200, {"query": query, "products": [_catalog_public(p) for p in products]})
+
+
+def _handle_cabinet_scan(
+    ledger_client: Any,
+    family_id: str,
+    body: dict[str, Any],
+    *,
+    textract_client: Any = None,
+    bedrock_client: Any = None,
+    s3_client: Any = None,
+) -> dict[str, Any]:
+    """"Scan my cabinet": verify a label with no dose involved and add it if verified."""
+    added_by = str(body.get("addedBy") or "").strip()
+    if not added_by:
+        return _error_response(400, "INVALID_REQUEST", "Missing required field: addedBy")
+    demo_id = body.get("demoScenarioId")
+    if demo_id is not None and demo_id not in VALID_DEMO_SCENARIOS:
+        return _error_response(400, "INVALID_REQUEST", f"Unsupported demoScenarioId: {demo_id}")
+    if not demo_id and not body.get("imageBase64"):
+        return _error_response(400, "INVALID_REQUEST", "Provide imageBase64 or demoScenarioId")
+
+    label = _run_label_extraction(
+        body,
+        region=os.environ.get("AWS_REGION", "ap-south-1"),
+        textract_client=textract_client,
+        bedrock_client=bedrock_client,
+        s3_client=s3_client,
+    )
+    nova_ext = label["novaExtraction"]
+    catalog_product = deps.lookup_catalog_product(
+        str(nova_ext.get("brandName") or ""), nova_ext.get("productId")
+    )
+    corroborated = corroborate_extraction(
+        nova_ext, label["textractLines"], deps.get_salt_aliases(), catalog_product=catalog_product
+    )
+    if not corroborated["labelVerified"] or corroborated["formulation"] not in {
+        "drops", "syrup", "suspension", "tablet"
+    }:
+        items = deps.ledger_get_cabinet(ledger_client, family_id).get("items", [])
+        return _json_response(
+            422,
+            {
+                "code": "UNVERIFIABLE_LABEL",
+                "message": (
+                    "The label could not be verified, so it was not added. Photograph the side "
+                    "that says what each mL or tablet contains, or pick the medicine from the list."
+                ),
+                "candidates": _identification_candidates(corroborated["brandName"], items),
+            },
+        )
+    item = _cabinet_item_from_label(corroborated, catalog_product, label["textractLines"])
+    item["addedBy"] = added_by
+    data = deps.ledger_add_cabinet_item(ledger_client, family_id, item)
+    return _json_response(200, {**data, "addedItem": item})
+
 
 
 def _handle_get_cabinet(ledger_client: Any, family_id: str) -> dict[str, Any]:
@@ -281,7 +577,67 @@ def _handle_get_cabinet(ledger_client: Any, family_id: str) -> dict[str, Any]:
     return _json_response(200, data)
 
 
-def _handle_add_cabinet_item(ledger_client: Any, family_id: str, body: dict[str, Any]) -> dict[str, Any]:
+_CABINET_EDITABLE = ("expiry", "quantityRemaining", "packSize", "lowStockThreshold", "quantityUnit")
+
+
+def _validate_cabinet_edits(body: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    changes: dict[str, Any] = {}
+    if "expiry" in body and body["expiry"] not in (None, ""):
+        if not isinstance(body["expiry"], str) or not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", body["expiry"]):
+            return {}, "expiry must look like YYYY-MM"
+        changes["expiry"] = body["expiry"]
+    for key in ("quantityRemaining", "packSize", "lowStockThreshold"):
+        if key in body and body[key] is not None:
+            val = body[key]
+            if isinstance(val, bool) or not isinstance(val, (int, float)) or not (0 <= float(val) <= 5000):
+                return {}, f"{key} must be a number between 0 and 5000"
+            changes[key] = float(val)
+    if "quantityUnit" in body and body["quantityUnit"] is not None:
+        if body["quantityUnit"] not in ("ml", "tablet"):
+            return {}, "quantityUnit must be 'ml' or 'tablet'"
+        changes["quantityUnit"] = body["quantityUnit"]
+    return changes, None
+
+
+def _handle_add_cabinet_item(
+    ledger_client: Any, family_id: str, body: dict[str, Any], *, now_epoch_sec: int | None = None
+) -> dict[str, Any]:
+    edits, err = _validate_cabinet_edits(body)
+    if err:
+        return _error_response(400, "INVALID_REQUEST", err)
+
+    if body.get("cabinetToken"):
+        try:
+            item = verify_cabinet_token(
+                str(body["cabinetToken"]), family_id=family_id, now_epoch_sec=now_epoch_sec
+            )
+        except ValueError as exc:
+            return _error_response(403, "INVALID_CABINET_TOKEN", str(exc))
+        added_by = str(body.get("addedBy") or "").strip()
+        if not added_by:
+            return _error_response(400, "INVALID_REQUEST", "Missing required field: addedBy")
+        data = deps.ledger_add_cabinet_item(
+            ledger_client, family_id, {**item, **edits, "addedBy": added_by, "source": "label"}
+        )
+        if "hazards" not in data:
+            data["hazards"] = deps.compute_cabinet_hazards(data.get("items", []))
+        return _json_response(200, data)
+
+    if body.get("catalogProductId"):
+        product = deps.lookup_catalog_product("", str(body["catalogProductId"]))
+        if product is None:
+            return _error_response(404, "NOT_FOUND", "Unknown catalog product")
+        added_by = str(body.get("addedBy") or "").strip()
+        if not added_by:
+            return _error_response(400, "INVALID_REQUEST", "Missing required field: addedBy")
+        item = _cabinet_item_from_catalog(product, added_by=added_by)
+        if "quantityRemaining" in edits and "quantityUnit" not in edits:
+            edits["quantityUnit"] = "tablet" if product["formulation"] == "tablet" else "ml"
+        data = deps.ledger_add_cabinet_item(ledger_client, family_id, {**item, **edits})
+        if "hazards" not in data:
+            data["hazards"] = deps.compute_cabinet_hazards(data.get("items", []))
+        return _json_response(200, data)
+
     required = ("productId", "displayName", "formulation", "containsCpmPeFdc", "ingredients", "addedBy")
     for field in required:
         if field not in body:
@@ -294,10 +650,140 @@ def _handle_add_cabinet_item(ledger_client: Any, family_id: str, body: dict[str,
     if not isinstance(body["ingredients"], list) or len(body["ingredients"]) < 1:
         return _error_response(400, "INVALID_REQUEST", "ingredients must be a non-empty array")
 
-    data = deps.ledger_add_cabinet_item(ledger_client, family_id, body)
+    # A client-supplied composition is never trusted as label-verified.
+    data = deps.ledger_add_cabinet_item(ledger_client, family_id, {**body, "source": "manual"})
     if "hazards" not in data:
         data["hazards"] = deps.compute_cabinet_hazards(data.get("items", []))
     return _json_response(200, data)
+
+
+def _handle_update_cabinet_item(
+    ledger_client: Any, family_id: str, product_id: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    changes, err = _validate_cabinet_edits(body)
+    if err:
+        return _error_response(400, "INVALID_REQUEST", err)
+    if not changes:
+        return _error_response(400, "INVALID_REQUEST", "Nothing to update")
+    try:
+        data = deps.ledger_update_cabinet_item(ledger_client, family_id, product_id, changes)
+    except KeyError:
+        return _error_response(404, "NOT_FOUND", "That medicine is not in this family's cabinet")
+    return _json_response(200, data)
+
+
+def _handle_create_reminder(
+    ledger_client: Any,
+    family_id: str,
+    child_id: str,
+    body: dict[str, Any],
+    *,
+    now_epoch_sec: int | None = None,
+) -> dict[str, Any]:
+    now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
+    created_by = str(body.get("createdBy") or "").strip()
+    if not created_by:
+        return _error_response(400, "INVALID_REQUEST", "Missing required field: createdBy")
+    amount = body.get("proposedAmount")
+    unit = body.get("proposedUnit")
+    if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not (0 < float(amount) <= 100):
+        return _error_response(400, "INVALID_REQUEST", "proposedAmount must be > 0 and <= 100")
+    if unit not in ("ml", "tablet"):
+        return _error_response(400, "INVALID_REQUEST", "proposedUnit must be 'ml' or 'tablet'")
+    due = _parse_iso_epoch(body.get("dueAt"))
+    if due is None:
+        return _error_response(400, "INVALID_REQUEST", "dueAt must be an ISO-8601 time")
+    if due <= now or due > now + MAX_REMINDER_AHEAD_SECONDS:
+        return _error_response(400, "INVALID_REQUEST", "dueAt must be in the next 48 hours")
+
+    display_name = str(body.get("displayName") or "").strip()
+    cabinet_pid = body.get("cabinetProductId")
+    if cabinet_pid:
+        item = _find_cabinet_item(ledger_client, family_id, str(cabinet_pid))
+        if item is None:
+            return _error_response(404, "NOT_FOUND", "That medicine is not in this family's cabinet")
+        display_name = display_name or str(item["displayName"])
+        mismatch = _unit_mismatch(str(item["formulation"]), str(unit))
+        if mismatch:
+            return _error_response(400, "UNIT_MISMATCH", f"Unit does not fit this medicine: {mismatch}")
+        # A reminder may never be set earlier than the minimum gap allows.
+        ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now)
+        eligible = _next_eligible_at(ledger.get("_dosesWithEpoch") or ledger.get("doses") or [])
+        names = {str(i.get("name")) for i in item.get("ingredients") or []}
+        earliest = max(
+            (_parse_iso_epoch(eligible[n]) or 0 for n in names if eligible.get(n)), default=0
+        )
+        if due < earliest:
+            return _json_response(
+                400,
+                {
+                    "code": "TOO_EARLY",
+                    "message": "That is sooner than the minimum gap since the last dose.",
+                    "earliestAt": _iso(earliest),
+                },
+            )
+    if not (1 <= len(display_name) <= 120):
+        return _error_response(400, "INVALID_REQUEST", "displayName or cabinetProductId is required")
+
+    reminder = deps.ledger_create_reminder(
+        ledger_client,
+        family_id,
+        child_id,
+        {
+            "dueEpochSec": due,
+            "displayName": display_name,
+            "proposedAmount": float(amount),
+            "proposedUnit": unit,
+            "createdBy": created_by,
+            "cabinetProductId": str(cabinet_pid) if cabinet_pid else None,
+            "note": body.get("note"),
+        },
+        now_epoch_sec=now,
+    )
+    return _json_response(201, reminder)
+
+
+def _handle_resolve_reminder(
+    ledger_client: Any,
+    family_id: str,
+    child_id: str,
+    reminder_id: str,
+    body: dict[str, Any],
+    *,
+    now_epoch_sec: int | None = None,
+) -> dict[str, Any]:
+    status = body.get("status")
+    caregiver_id = str(body.get("caregiverId") or "").strip()
+    dose_id = body.get("doseId")
+    if status not in ("given", "skipped"):
+        return _error_response(400, "INVALID_REQUEST", "status must be 'given' or 'skipped'")
+    if not caregiver_id:
+        return _error_response(400, "INVALID_REQUEST", "Missing required field: caregiverId")
+    if status == "given":
+        # "Given" only counts when the dose went through the safety check and was logged.
+        ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now_epoch_sec)
+        if not dose_id or not any(d.get("doseId") == dose_id for d in ledger.get("doses") or []):
+            return _error_response(
+                400, "DOSE_NOT_LOGGED", "Mark as given after the dose is checked and logged"
+            )
+    try:
+        reminder = deps.ledger_resolve_reminder(
+            ledger_client,
+            family_id,
+            child_id,
+            reminder_id,
+            status=str(status),
+            caregiver_id=caregiver_id,
+            dose_id=str(dose_id) if dose_id else None,
+            now_epoch_sec=now_epoch_sec,
+        )
+    except KeyError:
+        return _error_response(404, "NOT_FOUND", "Reminder not found")
+    except deps.ReminderConflictError as exc:
+        return _json_response(
+            409, {"code": "ALREADY_RESOLVED", "message": exc.message, "status": exc.status}
+        )
+    return _json_response(200, reminder)
 
 
 def _handle_remove_cabinet_item(ledger_client: Any, family_id: str, product_id: str) -> dict[str, Any]:
@@ -305,6 +791,52 @@ def _handle_remove_cabinet_item(ledger_client: Any, family_id: str, product_id: 
     if "hazards" not in data:
         data["hazards"] = deps.compute_cabinet_hazards(data.get("items", []))
     return _json_response(200, data)
+
+
+def _run_label_extraction(
+    body: dict[str, Any],
+    *,
+    region: str,
+    textract_client: Any = None,
+    bedrock_client: Any = None,
+    s3_client: Any = None,
+) -> dict[str, Any]:
+    """Run the demo scenario or live Textract + Nova extraction, if a label was provided."""
+    bedrock_model_id = os.environ.get("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL_ID)
+    demo_id = body.get("demoScenarioId")
+    image_b64 = body.get("imageBase64")
+    if demo_id:
+        sim = get_demo_scenario(demo_id)
+        return {
+            "provided": True,
+            "novaExtraction": sim["novaExtraction"],
+            "textractLines": sim["textractLines"],
+            "textractBlockCount": int(sim["textractBlockCount"]),
+            "bedrockModelId": bedrock_model_id,
+        }
+    if image_b64:
+        ext_out = run_parallel_extraction(
+            str(image_b64),
+            region_name=region,
+            model_id=bedrock_model_id,
+            textract_client=textract_client,
+            bedrock_client=bedrock_client,
+            s3_client=s3_client,
+        )
+        return {
+            "provided": True,
+            "novaExtraction": ext_out["novaExtraction"],
+            "textractLines": ext_out["textractLines"],
+            "textractBlockCount": int(ext_out["textractBlockCount"]),
+            "bedrockModelId": str(ext_out["bedrockModelId"]),
+        }
+    return {
+        "provided": False,
+        "novaExtraction": None,
+        "textractLines": [],
+        "textractBlockCount": 0,
+        "bedrockModelId": bedrock_model_id,
+    }
 
 
 def _handle_evaluate(
@@ -358,48 +890,89 @@ def _handle_evaluate(
     prior_doses = ledger_data.get("_dosesWithEpoch") or ledger_data.get("doses") or []
     duplicate_window = _compute_duplicate_window_active(ledger_data, now_epoch)
 
-    bedrock_model_id = os.environ.get("BEDROCK_MODEL_ID", DEFAULT_BEDROCK_MODEL_ID)
-    if demo_id:
-        sim = get_demo_scenario(demo_id)
-        nova_ext = sim["novaExtraction"]
-        textract_lines = sim["textractLines"]
-        textract_block_count = int(sim["textractBlockCount"])
-    elif image_b64:
-        ext_out = run_parallel_extraction(
-            str(image_b64),
-            region_name=region,
-            model_id=bedrock_model_id,
-            textract_client=textract_client,
-            bedrock_client=bedrock_client,
-            s3_client=s3_client,
+    cabinet_pid = body.get("cabinetProductId")
+    confirmed_pid = body.get("confirmedProductId")
+    cabinet_items = deps.ledger_get_cabinet(ledger_client, family_id).get("items", [])
+    cabinet_by_id = {str(i.get("productId")): i for i in cabinet_items}
+
+    label = _run_label_extraction(
+        body,
+        region=region,
+        textract_client=textract_client,
+        bedrock_client=bedrock_client,
+        s3_client=s3_client,
+    )
+    bedrock_model_id = label["bedrockModelId"]
+    textract_block_count = label["textractBlockCount"]
+    textract_lines = label["textractLines"]
+    identification_candidates: list[dict[str, Any]] = []
+    cabinet_item_source: str | None = None
+    catalog_product: dict[str, Any] | None = None
+
+    if label["provided"]:
+        nova_ext = label["novaExtraction"]
+        catalog_product = deps.lookup_catalog_product(
+            str(nova_ext.get("brandName") or ""),
+            nova_ext.get("productId"),
         )
-        nova_ext = ext_out["novaExtraction"]
-        textract_lines = ext_out["textractLines"]
-        textract_block_count = int(ext_out["textractBlockCount"])
-        bedrock_model_id = str(ext_out["bedrockModelId"])
+        corroborated = corroborate_extraction(
+            nova_ext,
+            textract_lines,
+            deps.get_salt_aliases(),
+            catalog_product=catalog_product,
+        )
+        identification_source = "label" if corroborated["labelVerified"] else "unidentified"
+        if not corroborated["labelVerified"]:
+            identification_candidates = _identification_candidates(
+                corroborated["brandName"], cabinet_items
+            )
+    elif cabinet_pid:
+        item = cabinet_by_id.get(str(cabinet_pid))
+        if item is None:
+            return _error_response(404, "NOT_FOUND", "That medicine is not in this family's cabinet")
+        corroborated = _corroborated_from_known_composition(
+            display_name=str(item["displayName"]),
+            product_id=str(item["productId"]),
+            formulation=str(item["formulation"]),
+            ingredients=list(item.get("ingredients") or []),
+            contains_cpm_pe_fdc=bool(item.get("containsCpmPeFdc")),
+            adult_formulation=bool(item.get("adultFormulation")),
+            splittable=bool(item.get("splittable")),
+        )
+        identification_source = "cabinet"
+        cabinet_item_source = str(item.get("source") or "manual")
+    elif confirmed_pid:
+        product = deps.lookup_catalog_product("", str(confirmed_pid))
+        if product is None:
+            return _error_response(404, "NOT_FOUND", "Unknown catalog product")
+        corroborated = _corroborated_from_known_composition(
+            display_name=str(product["displayName"]),
+            product_id=str(product["id"]),
+            formulation=str(product["formulation"]),
+            ingredients=list(product.get("ingredients") or []),
+            contains_cpm_pe_fdc=bool(product.get("containsCpmPeFdc")),
+            adult_formulation=bool(product.get("adultFormulation")),
+            splittable=bool(product.get("splittable")),
+        )
+        identification_source = "parent_confirmed"
     else:
-        nova_ext = {
-            "brandName": "Unprovided Label Image",
-            "formulation": "unknown",
-            "labelCompleteness": "unreadable",
-            "confidencePct": 0,
-            "ingredients": [],
-        }
-        textract_lines = []
-        textract_block_count = 0
+        corroborated = corroborate_extraction(
+            {
+                "brandName": "Unprovided Label Image",
+                "formulation": "unknown",
+                "labelCompleteness": "unreadable",
+                "confidencePct": 0,
+                "ingredients": [],
+            },
+            [],
+            deps.get_salt_aliases(),
+        )
+        identification_source = "unidentified"
 
-    catalog_product = deps.lookup_catalog_product(
-        str(nova_ext.get("brandName") or ""),
-        nova_ext.get("productId"),
-    )
-    salt_aliases = deps.get_salt_aliases()
-
-    corroborated = corroborate_extraction(
-        nova_ext,
-        textract_lines,
-        salt_aliases,
-        catalog_product=catalog_product,
-    )
+    if corroborated["labelVerified"]:
+        mismatch = _unit_mismatch(corroborated["formulation"], proposed_unit)
+        if mismatch:
+            return _error_response(400, "UNIT_MISMATCH", f"Unit does not fit this medicine: {mismatch}")
 
     extraction_ingredients: list[dict[str, Any]] = []
     for ing in corroborated["ingredients"]:
@@ -422,7 +995,11 @@ def _handle_evaluate(
         "labelVerified": corroborated["labelVerified"],
         "textractTokensMatched": corroborated["textractTokensMatched"],
         "ingredients": extraction_ingredients,
+        "identificationSource": identification_source,
+        "identificationLabel": IDENTIFICATION_LABELS[identification_source],
     }
+    if cabinet_item_source is not None:
+        extraction_response["cabinetItemSource"] = cabinet_item_source
 
     is_non_splittable = bool(
         corroborated["adultFormulation"]
@@ -490,20 +1067,35 @@ def _handle_evaluate(
         for ing in extraction_ingredients
         if float(ing.get("proposedDoseMg", 0.0)) > 0
     }
+    dose_summary: dict[str, Any] = {
+        "productId": corroborated["productId"] or "generic_verified",
+        "displayName": corroborated["brandName"],
+        "proposedAmount": float(proposed_amount),
+        "proposedUnit": proposed_unit,
+        "ingredientsMg": ingredients_mg_map,
+    }
+    if corroborated["productId"] and str(corroborated["productId"]) in cabinet_by_id:
+        dose_summary["cabinetProductId"] = str(corroborated["productId"])
     eval_token = issue_eval_token(
         family_id=family_id,
         child_id=child_id,
         expected_version=expected_version,
         verdict=verdict,
-        dose_summary={
-            "productId": corroborated["productId"] or "generic_verified",
-            "displayName": corroborated["brandName"],
-            "proposedAmount": float(proposed_amount),
-            "proposedUnit": proposed_unit,
-            "ingredientsMg": ingredients_mg_map,
-        },
+        dose_summary=dose_summary,
         now_epoch_sec=now_epoch,
     )
+
+    cabinet_offer: dict[str, Any] | None = None
+    if identification_source == "label" and corroborated["formulation"] in {"drops", "syrup", "suspension", "tablet"}:
+        candidate = _cabinet_item_from_label(corroborated, catalog_product, textract_lines)
+        if candidate["productId"] not in cabinet_by_id:
+            cabinet_offer = {
+                "candidate": {
+                    **candidate,
+                    "composition": _composition_text(candidate["ingredients"], candidate["formulation"]),
+                },
+                "cabinetToken": issue_cabinet_token(family_id=family_id, item=candidate, now_epoch_sec=now_epoch),
+            }
 
     return _json_response(
         200,
@@ -518,6 +1110,8 @@ def _handle_evaluate(
             "audioBase64": audio_b64,
             "evalToken": eval_token,
             "expectedVersion": expected_version,
+            "identificationCandidates": identification_candidates,
+            "cabinetOffer": cabinet_offer,
             "disclaimer": deps.DISCLAIMER,
             "awsProof": {
                 "region": region,
@@ -605,7 +1199,7 @@ def handle_event(
     active_ledger = ledger_client if ledger_client is not None else get_ledger_client()
 
     try:
-        body = _parse_body(event) if method in {"POST", "PUT"} else {}
+        body = _parse_body(event) if method in {"POST", "PUT", "PATCH"} else {}
     except Exception as exc:
         return _error_response(400, "INVALID_JSON", str(exc))
 
@@ -618,15 +1212,55 @@ def handle_event(
 
     m_ledger = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)/ledger", path)
     if method == "GET" and m_ledger:
-        return _handle_get_ledger(active_ledger, m_ledger.group(1), m_ledger.group(2))
+        return _handle_get_ledger(
+            active_ledger, m_ledger.group(1), m_ledger.group(2), now_epoch_sec=now_epoch_sec
+        )
+
+    if method == "GET" and path == "/v1/catalog":
+        return _handle_catalog(event)
+
+    m_scan = re.fullmatch(r"/v1/families/([^/]+)/cabinet/scan", path)
+    if method == "POST" and m_scan:
+        return _handle_cabinet_scan(
+            active_ledger,
+            m_scan.group(1),
+            body,
+            textract_client=textract_client,
+            bedrock_client=bedrock_client,
+            s3_client=s3_client,
+        )
+
+    m_reminders = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)/reminders", path)
+    if method == "POST" and m_reminders:
+        return _handle_create_reminder(
+            active_ledger, m_reminders.group(1), m_reminders.group(2), body, now_epoch_sec=now_epoch_sec
+        )
+    m_resolve = re.fullmatch(
+        r"/v1/families/([^/]+)/children/([^/]+)/reminders/([^/]+)/resolve", path
+    )
+    if method == "POST" and m_resolve:
+        return _handle_resolve_reminder(
+            active_ledger,
+            m_resolve.group(1),
+            m_resolve.group(2),
+            m_resolve.group(3),
+            body,
+            now_epoch_sec=now_epoch_sec,
+        )
 
     m_cabinet = re.fullmatch(r"/v1/families/([^/]+)/cabinet", path)
     if method == "GET" and m_cabinet:
         return _handle_get_cabinet(active_ledger, m_cabinet.group(1))
     if method == "POST" and m_cabinet:
-        return _handle_add_cabinet_item(active_ledger, m_cabinet.group(1), body)
+        return _handle_add_cabinet_item(
+            active_ledger, m_cabinet.group(1), body, now_epoch_sec=now_epoch_sec
+        )
 
     m_cabinet_item = re.fullmatch(r"/v1/families/([^/]+)/cabinet/([^/]+)", path)
+    if method == "PATCH" and m_cabinet_item:
+        return _handle_update_cabinet_item(
+            active_ledger, m_cabinet_item.group(1), m_cabinet_item.group(2), body
+        )
     if method == "DELETE" and m_cabinet_item:
         return _handle_remove_cabinet_item(active_ledger, m_cabinet_item.group(1), m_cabinet_item.group(2))
 

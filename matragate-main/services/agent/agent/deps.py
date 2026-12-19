@@ -263,6 +263,25 @@ except (ImportError, AttributeError):
     HAS_REAL_FDC_GRAPH = False
 
 
+def catalog_list() -> list[dict[str, Any]]:
+    """All curated catalog products (manual-add picker)."""
+    if _real_fdc_graph is not None and hasattr(_real_fdc_graph, "list_products"):
+        return list(_real_fdc_graph.list_products())
+    return [dict(p) for p in DEFAULT_PRODUCTS]
+
+
+def catalog_search(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Spelling-tolerant catalog search (cut-strip picker search box)."""
+    if _real_fdc_graph is not None and hasattr(_real_fdc_graph, "search_products"):
+        return list(_real_fdc_graph.search_products(query, limit=limit))
+    norm_q = _norm(query)
+    return [
+        dict(p)
+        for p in DEFAULT_PRODUCTS
+        if norm_q and any(norm_q in _norm(a) for a in [p["id"], *p.get("aliases", [])])
+    ][:limit]
+
+
 def get_salt_aliases() -> dict[str, list[str]]:
     """Return canonical salt aliases from fdc_graph or catalog.v1.json if present."""
     for catalog_path in (
@@ -1131,6 +1150,7 @@ try:
     InMemoryLedgerClient = _real_ledger.InMemoryLedgerClient
     CaregiverRaceConflictError = _real_ledger.CaregiverRaceConflictError
     compute_cabinet_hazards = _real_ledger.compute_cabinet_hazards
+    ReminderConflictError = _real_ledger.ReminderConflictError
     HAS_REAL_LEDGER = True
 except (ImportError, AttributeError):
     _real_ledger = None  # type: ignore
@@ -1138,6 +1158,13 @@ except (ImportError, AttributeError):
     InMemoryLedgerClient = _FallbackInMemoryLedgerClient
     CaregiverRaceConflictError = _FallbackCaregiverRaceConflictError
     compute_cabinet_hazards = _fallback_compute_cabinet_hazards
+
+    class ReminderConflictError(Exception):  # type: ignore[no-redef]
+        def __init__(self, message: str, status: str) -> None:
+            super().__init__(message)
+            self.message = message
+            self.status = status
+
     HAS_REAL_LEDGER = False
 
 
@@ -1276,6 +1303,55 @@ def ledger_remove_cabinet_item(client: Any, family_id: str, product_id: str) -> 
         ("remove_cabinet_item", "delete_cabinet_item"),
         family_id=family_id,
         product_id=product_id,
+    )
+
+
+def ledger_update_cabinet_item(
+    client: Any, family_id: str, product_id: str, changes: dict[str, Any]
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("update_cabinet_item",),
+        family_id=family_id,
+        product_id=product_id,
+        changes=changes,
+    )
+
+
+def ledger_create_reminder(
+    client: Any, family_id: str, child_id: str, reminder: dict[str, Any], now_epoch_sec: int | None = None
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("create_reminder",),
+        family_id=family_id,
+        child_id=child_id,
+        reminder=reminder,
+        now_epoch_sec=now_epoch_sec,
+    )
+
+
+def ledger_resolve_reminder(
+    client: Any,
+    family_id: str,
+    child_id: str,
+    reminder_id: str,
+    *,
+    status: str,
+    caregiver_id: str,
+    dose_id: str | None = None,
+    now_epoch_sec: int | None = None,
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("resolve_reminder",),
+        family_id=family_id,
+        child_id=child_id,
+        reminder_id=reminder_id,
+        status=status,
+        caregiver_id=caregiver_id,
+        dose_id=dose_id,
+        now_epoch_sec=now_epoch_sec,
     )
 
 

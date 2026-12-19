@@ -292,6 +292,7 @@ export class MatraGateStack extends cdk.Stack {
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
           apigwv2.CorsHttpMethod.PUT,
+          apigwv2.CorsHttpMethod.PATCH,
           apigwv2.CorsHttpMethod.DELETE,
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
@@ -337,8 +338,21 @@ export class MatraGateStack extends cdk.Stack {
       },
       {
         path: '/v1/families/{familyId}/cabinet/{productId}',
-        methods: [apigwv2.HttpMethod.DELETE],
+        methods: [apigwv2.HttpMethod.PATCH, apigwv2.HttpMethod.DELETE],
       },
+      {
+        path: '/v1/families/{familyId}/cabinet/scan',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/v1/families/{familyId}/children/{childId}/reminders',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      { path: '/v1/catalog', methods: [apigwv2.HttpMethod.GET] },
       { path: '/v1/evaluate', methods: [apigwv2.HttpMethod.POST] },
       { path: '/v1/doses/commit', methods: [apigwv2.HttpMethod.POST] },
     ];
