@@ -1072,11 +1072,12 @@ class _FallbackInMemoryLedgerClient:
             self._children[key] = {
                 "familyId": family_id,
                 "childId": child_id,
-                "name": "Aarav",
+                "name": "",
                 "ageMonths": 28,
                 "weightKg": 13.0,
                 "stateVersion": 0,
                 "updatedAt": self._iso(now),
+                "profileSet": False,
             }
             self._states[key] = {"version": 0, "lastDoseEpochSec": None, "lastCaregiverId": None}
             self._doses.setdefault(key, [])
@@ -1099,6 +1100,7 @@ class _FallbackInMemoryLedgerClient:
                 "weightKg": float(weight_kg),
                 "stateVersion": int(state["version"]),
                 "updatedAt": self._iso(now),
+                "profileSet": True,
             }
             self._children[key] = profile
             self._doses.setdefault(key, [])
@@ -1333,7 +1335,7 @@ def ledger_get_child_ledger(
         )
     except KeyError:
         ledger_upsert_child(
-            client, family_id, child_id, name="Aarav", age_months=28, weight_kg=13.0
+            client, family_id, child_id, name="", age_months=28, weight_kg=13.0
         )
         res = _call_ledger_method(
             client,
@@ -1344,7 +1346,7 @@ def ledger_get_child_ledger(
         )
     if res is None:
         ledger_upsert_child(
-            client, family_id, child_id, name="Aarav", age_months=28, weight_kg=13.0
+            client, family_id, child_id, name="", age_months=28, weight_kg=13.0
         )
         res = _call_ledger_method(
             client,
@@ -1353,6 +1355,9 @@ def ledger_get_child_ledger(
             child_id=child_id,
             now_epoch_sec=now_epoch_sec,
         )
+    child = res.get("child") if isinstance(res, dict) else None
+    if isinstance(child, dict) and not str(child.get("name") or "").strip():
+        child["profileSet"] = False
     return res
 
 

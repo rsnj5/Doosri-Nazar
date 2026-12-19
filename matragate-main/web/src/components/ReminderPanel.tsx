@@ -1,6 +1,7 @@
 import { BellRing, Check, Clock, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PushToggle } from "./PushToggle";
+import { prettyIngredient } from "../friendly";
 import type { CabinetItem, LedgerResponse, ProposedUnit, Reminder, ReminderInput } from "../types";
 
 interface ReminderPanelProps {
@@ -23,7 +24,7 @@ function toLocalInput(ms: number): string {
 }
 
 function formatTime(iso: string): string {
-  return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
 export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onGiven, onSkip, message, pushFamilyId }: ReminderPanelProps) {
@@ -61,8 +62,8 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
       if (r.dueEpochSec * 1000 <= now && !notified.current.has(r.reminderId)) {
         notified.current.add(r.reminderId);
         if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-          new Notification("MatraGate: dose reminder", {
-            body: `${r.displayName} ${r.proposedAmount} ${r.proposedUnit} is due. Run the safety check before giving it.`,
+          new Notification("Medicine reminder", {
+            body: `${r.displayName} ${r.proposedAmount} ${r.proposedUnit} is due. Check it in MatraGate before giving it.`,
             tag: `reminder-${r.reminderId}`, // same tag as the server push, so the phone shows one notification
           });
         }
@@ -76,7 +77,7 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
     <section aria-label="Dose reminders" className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg space-y-3">
       <div className="flex items-center gap-2">
         <BellRing className="h-4 w-4 text-sky-400" aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-slate-100">Next dose reminders</h2>
+        <h2 className="text-sm font-semibold text-slate-100">Reminders</h2>
       </div>
 
       {pushFamilyId && <PushToggle familyId={pushFamilyId} />}
@@ -93,7 +94,7 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
                 }`}
               >
                 <Clock className="h-3 w-3" aria-hidden="true" />
-                {ingredient}: {ready ? "minimum gap passed" : `not before ${formatTime(at as string)}`}
+                {prettyIngredient(ingredient)}: {ready ? "can be given again" : `wait until ${formatTime(at as string)}`}
               </span>
             );
           })}
@@ -186,7 +187,7 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
             </select>
           </label>
           <label className="flex flex-col text-slate-400">
-            Amount ({unit === "tablet" ? "tablets" : "mL"})
+            Amount ({unit === "tablet" ? "tablets" : "ml"})
             <input
               type="number"
               min={0.1}
@@ -210,11 +211,11 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
           </button>
         </form>
       ) : (
-        <p className="text-[11px] text-slate-500">Add a medicine to the cabinet to set reminders.</p>
+        <p className="text-[11px] text-slate-500">Save a medicine under "Medicines at home" to set a reminder.</p>
       )}
 
       <p className="text-[11px] text-slate-500">
-        A reminder is not a prescription: "Given" runs the safety check again before logging.
+        When a reminder is due, tap "Given" and the dose is checked again before it is logged.
       </p>
 
       {message && (

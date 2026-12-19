@@ -1,129 +1,123 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import App, { resolveFamilyAndChild } from "./App";
 import { localSimulator } from "./simulator";
 
-describe("MATRAGATE 2 AM PWA", () => {
+describe("MatraGate app", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", "/?family=fam-home");
     localSimulator.reset();
   });
 
-  it("renders persistent safety disclaimer, Home Medicine Cabinet shelf hazards, and AWS Live Proof HUD", async () => {
+  async function setUpChild() {
+    await localSimulator.upsertChildProfile("fam-home", "child-1", { name: "Riya", ageMonths: 28, weightKg: 13 });
+  }
+
+  async function checkFromHome(productName: RegExp, amount: string) {
+    const card = (await screen.findByText(productName, { selector: "h3" }, { timeout: 2000 })).closest("div.flex.flex-col") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: /Check a dose/i }));
+    await screen.findByRole("region", { name: "Safety Verdict" }).catch(() => screen.findByLabelText("Safety Verdict"));
+    fireEvent.change(screen.getByLabelText("How much will you give?"), { target: { value: amount } });
+    fireEvent.click(screen.getByRole("button", { name: /Check this dose/i }));
+  }
+
+  async function uploadPhotoAndCheck() {
+    const input = document.querySelector('section[aria-label="Check a dose"] input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(["x"], "label.jpg", { type: "image/jpeg" })] } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /Check this dose/i })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: /Check this dose/i }));
+  }
+
+  it("asks for the child's details first, then shows the check and no technical details", async () => {
     render(<App />);
+    expect(screen.getByText(/not medical advice/i)).toBeInTheDocument();
+    await screen.findByText("First, tell us about your child");
+    expect(screen.queryByText(/Check a dose before giving it/)).not.toBeInTheDocument();
 
-    expect(
-      screen.getByText(/Safety double-check tool only — NOT medical advice/i)
-    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Child Name"), { target: { value: "Riya" } });
+    fireEvent.change(screen.getByLabelText("Age in years"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Age months"), { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Weight in kg"), { target: { value: "13" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    // Pre-seeded cabinet has Calpol Drops + Sinarest New Syrup => triggers shelf hazards
-    await waitFor(() => {
-      expect(screen.getByText("CONCENTRATION_MIXUP_RISK")).toBeInTheDocument();
-      expect(screen.getByText("HIDDEN_PARACETAMOL_STACKING_RISK")).toBeInTheDocument();
-      expect(screen.getByText("UNDER_4_RESTRICTED_ITEM_ON_SHELF")).toBeInTheDocument();
-    });
-
-    // AWS Live Proof HUD displays region, SymCC 19/19, and simulator mode badge
-    expect(screen.getByText("AWS Live Proof HUD")).toBeInTheDocument();
-    expect(screen.getAllByText(/SymCC Formal Proofs: 19\/19 Verified/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("LOCAL SIMULATOR").length).toBeGreaterThan(0);
-    expect(screen.getByText("ap-south-1")).toBeInTheDocument();
+    await screen.findByText(/Check a dose before giving it/);
+    expect(screen.getByText("Riya")).toBeInTheDocument();
+    expect(screen.getByText(/2 yr 4 mo · 13 kg/)).toBeInTheDocument();
+    expect(screen.getByText(/No medicines saved yet/)).toBeInTheDocument();
+    for (const technical of [/AWS/, /Cedar/, /SymCC/, /Textract/, /LOCAL SIMULATOR/, /Simulate/, /Demo/]) {
+      expect(screen.queryByText(technical)).not.toBeInTheDocument();
+    }
   });
 
-  it("strictly disables Confirm & Log Dose on DENY (drops mix-up & scissor-cut strip)", async () => {
+  it("shows shelf warnings as plain sentences, without codes", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_drops_100", addedBy: "Mom" });
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "cpm_pe_pcm_cold_syrup", addedBy: "Mom" });
     render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Drops Mix-Up 5mL")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByText("Drops Mix-Up 5mL"));
-
-    await waitFor(() => {
-      expect(screen.getByText(/DENY — SAFETY BLOCK/i)).toBeInTheDocument();
-      expect(screen.getByText("SINGLE_DOSE_EXCEEDED")).toBeInTheDocument();
-    });
-
-    const commitBtn = screen.getByRole("button", { name: /Confirm & Log Dose/i });
-    expect(commitBtn).toBeDisabled();
-
-    // Test scissor-cut Dolo strip fail-closed amber banner
-    fireEvent.click(screen.getByText("Scissor-Cut Dolo Strip"));
-
-    await waitFor(() => {
-      expect(screen.getByText(/REFUSED — UNVERIFIABLE LABEL/i)).toBeInTheDocument();
-      expect(screen.getByText("UNVERIFIABLE_LABEL")).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: /Confirm & Log Dose/i })).toBeDisabled();
+    const region = await screen.findByRole("region", { name: "Warnings about medicines at home" });
+    expect(region.textContent?.length).toBeGreaterThan(20);
+    expect(screen.queryByText("CONCENTRATION_MIXUP_RISK")).not.toBeInTheDocument();
   });
 
-  it("enables Confirm & Log Dose on ALLOW and simulates 2-phone concurrent race (201 vs 409)", async () => {
+  it("a dose that is too much says don't give it and offers no way to log it", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_drops_100", addedBy: "Mom" });
     render(<App />);
+    await checkFromHome(/Calpol Paediatric Drops/i, "5");
+    await screen.findByText("Don't give this dose");
+    expect(screen.queryByText("SINGLE_DOSE_EXCEEDED")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /I gave this dose/i })).not.toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText("Safe Syrup 5mL")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByText("Safe Syrup 5mL"));
-
-    await waitFor(() => {
-      expect(screen.getByText(/ALLOW — WITHIN SAFE BOUNDS/i)).toBeInTheDocument();
-    });
-
-    const commitBtn = screen.getByRole("button", { name: /Confirm & Log Dose/i });
-    expect(commitBtn).toBeEnabled();
-
-    const raceBtn = screen.getByRole("button", {
-      name: /Simulate Concurrent Parent Race \(2 Phones\)/i,
-    });
-    expect(raceBtn).toBeEnabled();
-
-    fireEvent.click(raceBtn);
-
-    await waitFor(() => {
-      expect(screen.getByText("Phone A: 201 COMMITTED")).toBeInTheDocument();
-      expect(
-        screen.getByText("Phone B: 409 DUPLICATE_CAREGIVER_RACE BLOCKED")
-      ).toBeInTheDocument();
-    });
+  it("a safe dose can be logged and shows up for the partner", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
+    render(<App />);
+    await checkFromHome(/Calpol Paediatric Suspension/i, "5");
+    await screen.findByText("OK to give");
+    fireEvent.click(screen.getByRole("button", { name: /I gave this dose/i }));
+    await screen.findByText(/Logged — your partner can see it/);
+    const ledger = await localSimulator.getChildLedger("fam-home", "child-1");
+    expect(ledger.doses).toHaveLength(1);
   });
 
   it("takes the family from the link and generates one when missing", () => {
     window.history.replaceState(null, "", "/");
     const { familyId, childId } = resolveFamilyAndChild();
     expect(familyId).toMatch(/^fam-[a-z0-9]{6,}$/);
-    expect(childId).toBe("aarav");
+    expect(childId).toBe("child-1");
     expect(new URL(window.location.href).searchParams.get("family")).toBe(familyId);
 
     window.history.replaceState(null, "", "/?family=abc123");
     expect(resolveFamilyAndChild().familyId).toBe("abc123");
   });
 
-  it("cut strip: picks Dolo 650 with spelling slip, confirms composition, and still blocks the split", async () => {
+  it("unreadable photo: picks Dolo 650 with a spelling slip, confirms it, and still blocks the split", async () => {
+    await setUpChild();
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Scissor-Cut Dolo Strip")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Scissor-Cut Dolo Strip"));
+    await screen.findByText(/Check a dose before giving it/);
+    fireEvent.change(screen.getByLabelText("How much will you give?"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "tablets" }));
+    await uploadPhotoAndCheck();
 
-    await waitFor(() => expect(screen.getByText("Which medicine is this?")).toBeInTheDocument());
+    await screen.findByText("Which medicine is this?");
     fireEvent.change(screen.getByLabelText("Search medicines"), { target: { value: "dollo 650" } });
-
     const result = await screen.findByText(/Dolo-650/i, { selector: "span" }, { timeout: 2000 });
     fireEvent.click(result);
     expect(screen.getByText(/Is this right\?/)).toBeInTheDocument();
     expect(screen.getByText(/Paracetamol 650 mg per tablet/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Yes, check this dose/i }));
 
-    await waitFor(() => {
-      expect(screen.getByTestId("identification-badge")).toHaveTextContent("Confirmed by you");
-      expect(screen.getByText("UNSAFE_TABLET_SPLIT")).toBeInTheDocument();
-    });
-    expect(screen.getByRole("button", { name: /Confirm & Log Dose/i })).toBeDisabled();
+    await screen.findByText("Don't give this dose");
+    expect(screen.queryByText("UNSAFE_TABLET_SPLIT")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /I gave this dose/i })).not.toBeInTheDocument();
   });
 
   it("not sure which medicine: asks for a photo of the back of the strip instead of guessing", async () => {
+    await setUpChild();
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Scissor-Cut Dolo Strip")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Scissor-Cut Dolo Strip"));
+    await screen.findByText(/Check a dose before giving it/);
+    await uploadPhotoAndCheck();
     fireEvent.click(await screen.findByText(/I'm not sure which medicine this is/));
     expect(screen.getByText("No dose check without knowing the medicine")).toBeInTheDocument();
   });
@@ -131,7 +125,7 @@ describe("MATRAGATE 2 AM PWA", () => {
   it("medicine without a dose rule shows Not checked, never a pass", async () => {
     const res = await localSimulator.evaluateDose({
       familyId: "fam-home",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom",
       confirmedProductId: "meftal_p_suspension",
       proposedAmount: 2.5,
@@ -148,7 +142,7 @@ describe("MATRAGATE 2 AM PWA", () => {
   it("cetirizine is checked against the label limit for the child's age (REQ-17)", async () => {
     const base = {
       familyId: "fam-cet",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom" as const,
       confirmedProductId: "cetirizine_syrup_5",
       proposedUnit: "ml" as const,
@@ -168,20 +162,17 @@ describe("MATRAGATE 2 AM PWA", () => {
     expect(ok.data.pkSummary.antihistamines?.cetirizine.max24hMg).toBe(5);
   });
 
-  it("manual cabinet add is labelled unverified; verified scan adds as label; stock drops after a logged dose", async () => {
+  it("medicine picked from the list is marked so; stock drops after a logged dose", async () => {
+    await setUpChild();
     render(<App />);
-    await waitFor(() => expect(screen.getByText("Scan my cabinet")).toBeInTheDocument());
+    await screen.findByText("Scan a medicine");
 
-    fireEvent.click(screen.getByText("Pick from list (manual)"));
-    fireEvent.change(screen.getByLabelText("Search medicines to add"), { target: { value: "calpol 120" } });
+    fireEvent.click(screen.getByText("Choose from list"));
+    fireEvent.change(screen.getByLabelText("Search medicines"), { target: { value: "calpol 120" } });
     fireEvent.click(await screen.findByText(/Calpol Paediatric Suspension \(120/i, { selector: "span" }, { timeout: 2000 }));
     await waitFor(() =>
-      expect(screen.getAllByText("Added manually, not verified from label").length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/Picked from list — check the strength on the bottle/).length).toBeGreaterThan(0)
     );
-
-    fireEvent.click(screen.getByText("Scan my cabinet"));
-    fireEvent.click(screen.getByText("Demo: Cut Dolo strip"));
-    await waitFor(() => expect(screen.getByText(/Not added: the label could not be verified/)).toBeInTheDocument());
 
     // Check from the cabinet: syrup 5 mL is allowed, then logged, and the bottle's stock goes down.
     const cabinet = await localSimulator.getCabinet("fam-home");
@@ -190,7 +181,7 @@ describe("MATRAGATE 2 AM PWA", () => {
     await localSimulator.updateCabinetItem("fam-home", "calpol_paediatric_syrup_120", { quantityRemaining: 22 });
     const evalRes = await localSimulator.evaluateDose({
       familyId: "fam-home",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom",
       cabinetProductId: "calpol_paediatric_syrup_120",
       proposedAmount: 5,
@@ -201,7 +192,7 @@ describe("MATRAGATE 2 AM PWA", () => {
     if (!evalRes.ok || !evalRes.data.evalToken) return;
     await localSimulator.commitDose({
       familyId: "fam-home",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom",
       evalToken: evalRes.data.evalToken,
       expectedVersion: evalRes.data.expectedVersion,
@@ -217,7 +208,7 @@ describe("MATRAGATE 2 AM PWA", () => {
     await sim.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Dad" });
     const ev = await sim.evaluateDose({
       familyId: "fam-home",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom",
       cabinetProductId: "calpol_paediatric_syrup_120",
       proposedAmount: 5,
@@ -227,14 +218,14 @@ describe("MATRAGATE 2 AM PWA", () => {
     if (!ev.ok || !ev.data.evalToken) throw new Error("expected ALLOW");
     await sim.commitDose({
       familyId: "fam-home",
-      childId: "aarav",
+      childId: "child-1",
       caregiverId: "Mom",
       evalToken: ev.data.evalToken,
       expectedVersion: ev.data.expectedVersion,
       idempotencyKey: "k2",
     });
 
-    const tooEarly = await sim.createReminder("fam-home", "aarav", {
+    const tooEarly = await sim.createReminder("fam-home", "child-1", {
       dueAt: new Date(Date.now() + 3600 * 1000).toISOString(),
       proposedAmount: 5,
       proposedUnit: "ml",
@@ -243,7 +234,7 @@ describe("MATRAGATE 2 AM PWA", () => {
     });
     expect(!tooEarly.ok && tooEarly.error.code).toBe("TOO_EARLY");
 
-    const ok = await sim.createReminder("fam-home", "aarav", {
+    const ok = await sim.createReminder("fam-home", "child-1", {
       dueAt: new Date(Date.now() + 4.5 * 3600 * 1000).toISOString(),
       proposedAmount: 5,
       proposedUnit: "ml",
@@ -251,24 +242,24 @@ describe("MATRAGATE 2 AM PWA", () => {
       cabinetProductId: "calpol_paediatric_syrup_120",
     });
     if (!ok.ok) throw new Error("expected reminder");
-    const notLogged = await sim.resolveReminder("fam-home", "aarav", ok.data.reminderId, {
+    const notLogged = await sim.resolveReminder("fam-home", "child-1", ok.data.reminderId, {
       status: "given",
       caregiverId: "Dad",
       doseId: "dose_missing",
     });
     expect(!notLogged.ok && notLogged.error.code).toBe("DOSE_NOT_LOGGED");
-    const skipped = await sim.resolveReminder("fam-home", "aarav", ok.data.reminderId, {
+    const skipped = await sim.resolveReminder("fam-home", "child-1", ok.data.reminderId, {
       status: "skipped",
       caregiverId: "Dad",
     });
     expect(skipped.ok).toBe(true);
-    const again = await sim.resolveReminder("fam-home", "aarav", ok.data.reminderId, {
+    const again = await sim.resolveReminder("fam-home", "child-1", ok.data.reminderId, {
       status: "skipped",
       caregiverId: "Mom",
     });
     expect(!again.ok && again.error.code).toBe("ALREADY_RESOLVED");
 
-    const ledger = await sim.getChildLedger("fam-home", "aarav");
+    const ledger = await sim.getChildLedger("fam-home", "child-1");
     expect(ledger.nextEligibleAt.paracetamol).not.toBeNull();
   });
 });

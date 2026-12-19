@@ -59,6 +59,8 @@ export interface ChildProfile extends ChildProfileInput {
   childId: string;
   stateVersion: number;
   updatedAt: string;
+  /** False until a parent saves the child's details. */
+  profileSet?: boolean;
 }
 
 export interface DoseRecord {

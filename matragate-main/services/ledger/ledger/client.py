@@ -506,6 +506,7 @@ class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
             "weightKg": weight_val,
             "stateVersion": state_version,
             "updatedAt": updated_at,
+            "profileSet": True,
         }
 
     def get_child_ledger(
@@ -535,6 +536,7 @@ class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
                 "weightKg": float(profile_raw["weightKg"]),
                 "stateVersion": state_version,
                 "updatedAt": str(profile_raw["updatedAt"]),
+                "profileSet": True,
             }
         else:
             child_profile = {
@@ -545,6 +547,7 @@ class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
                 "weightKg": 13.0,
                 "stateVersion": state_version,
                 "updatedAt": _iso_utc(now),
+                "profileSet": False,
             }
 
         raw_doses = self._query_prefix(
@@ -1051,6 +1054,7 @@ class InMemoryLedgerClient(InMemoryMembershipMixin, InMemoryPushMixin):
                 "weightKg": float(weight_kg),
                 "stateVersion": state_version,
                 "updatedAt": updated_at,
+                "profileSet": True,
             }
             self._profiles[(str(family_id), str(child_id))] = profile
             return copy.deepcopy(profile)
@@ -1089,6 +1093,7 @@ class InMemoryLedgerClient(InMemoryMembershipMixin, InMemoryPushMixin):
                     "weightKg": 13.0,
                     "stateVersion": state_version,
                     "updatedAt": _iso_utc(now),
+                    "profileSet": False,
                 }
 
             all_doses = self._doses.get(key, [])
