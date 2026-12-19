@@ -1,11 +1,11 @@
 # Deploying MATRAGATE to your AWS account (Windows)
 
-Everything runs in **ap-south-1 (Mumbai)**. The stack is serverless, so it costs nothing while idle. You pay per use for API calls, Lambda, DynamoDB, Textract, Bedrock (Nova 2 Lite) and Polly.
+Everything runs in **ap-south-1 (Mumbai)**. The stack is serverless, so it costs nothing while idle. You pay per use for API calls, Lambda, DynamoDB, Textract, Bedrock (Nova Lite) and Polly.
 
-This guide works on the AWS **free account plan**:
-- Labels are read with **Amazon Nova 2 Lite** (`amazon.nova-2-lite-v1:0`) inside Mumbai itself. The free plan does not allow Bedrock's cross-Region model routing (the `apac.`/`global.` model IDs), so the stack does not use it.
-- You sign in from the command line with your own console login (`aws login`). You do not need IAM Identity Center (blocked on the free plan) or any access keys.
-- The free plan ends after 6 months, or earlier once its credits are used up. Upgrade before then or the app stops working.
+Before you start:
+- **Use the paid plan.** A free-plan account is locked to one Region and blocks Bedrock's cross-Region inference profiles. Upgrade it (on new-style accounts, also activate advanced features at settings.aws.com); remaining credits carry over.
+- **Labels are read with Amazon Nova Lite through the APAC inference profile** (`apac.amazon.nova-lite-v1:0`). Nova models are not served on-demand inside ap-south-1, and the APAC profile keeps label photos within Asia-Pacific Regions. To use another model, deploy with `-c bedrockModelId=<model or inference profile ID>`.
+- **New accounts may need AWS Support first.** If a Bedrock call returns "Operation not allowed", or the deploy fails with "Your account must be verified before you can add new CloudFront resources", open a free *Account and billing* case asking AWS to enable Bedrock model access and verify the account for CloudFront. Name the exact account ID that will run the app: in an organization, the grant may otherwise go to the management account.
 
 ## 1. One-time account setup (AWS console)
 
@@ -19,7 +19,7 @@ This guide works on the AWS **free account plan**:
    - Note the **console sign-in URL** shown on the IAM dashboard (`https://<ACCOUNT_ID>.signin.aws.amazon.com/console`).
    - Do **not** create access keys for this user. You won't need any.
 4. Sign out, then sign in again with the URL from step 3 as `matragate-admin`.
-5. **Amazon Bedrock**: switch the console to **Asia Pacific (Mumbai)**, open **Model catalog**, and find **Amazon Nova 2 Lite**. Open it in the playground, attach any photo and ask "what text is on this?". If it answers, label reading will work. If Bedrock asks you to request or enable access, do that first.
+5. **Amazon Bedrock**: check that the account can call Nova Lite in Mumbai. Open **CloudShell** (bottom left of the console) and run `aws bedrock-runtime converse --region ap-south-1 --model-id apac.amazon.nova-lite-v1:0 --messages '[{"role":"user","content":[{"text":"What is 2 + 2?"}]}]'`. If it answers, label reading will work. If it says "Operation not allowed", see the support note above.
 
 ## 2. Install the tools (PowerShell)
 
