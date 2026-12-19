@@ -17,6 +17,7 @@ import boto3
 from . import deps
 from .corroboration import corroborate_extraction
 from .demo_scenarios import get_demo_scenario
+from .splitting import must_not_split
 from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
 from .auth import auth_required, caller, family_for_request, is_member
@@ -1024,10 +1025,7 @@ def _handle_evaluate(
     if cabinet_item_source is not None:
         extraction_response["cabinetItemSource"] = cabinet_item_source
 
-    is_non_splittable = bool(
-        corroborated["adultFormulation"]
-        or (corroborated["formulation"] in {"tablet", "cut_blister"} and not corroborated["splittable"])
-    )
+    is_non_splittable = must_not_split(corroborated["brandName"], corroborated["formulation"])
 
     pk_out = deps.run_pk_engine(
         child_weight_kg=float(child["weightKg"]),

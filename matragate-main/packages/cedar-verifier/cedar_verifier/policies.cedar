@@ -20,6 +20,8 @@ forbid(
   context.kill_switch_active == true
 };
 
+// The label counts only when both readers agree on every salt and its mg, and the photo
+// reader is at least 70% confident.
 @id("forbid_unverified_or_clipped_label")
 forbid(
   principal is MatraGate::Caregiver,
@@ -27,7 +29,7 @@ forbid(
   resource is MatraGate::ChildProfile
 ) when {
   context.label_verified == false ||
-  context.ocr_confidence_pct < 85
+  context.ocr_confidence_pct < 70
 };
 
 @id("forbid_single_dose_exceeded")
@@ -113,6 +115,8 @@ forbid(
   context.child_age_months < 3
 };
 
+// Ordinary tablets may be halved (the dose limits still apply to the half). Capsules and
+// slow-release or enteric-coated tablets (SR, ER, CR, XR, MR, DSR, EC) must never be split.
 @id("forbid_unsafe_tablet_split")
 forbid(
   principal is MatraGate::Caregiver,
@@ -120,7 +124,7 @@ forbid(
   resource is MatraGate::ChildProfile
 ) when {
   context.is_split_tablet == true &&
-  (context.is_non_splittable == true || context.child_age_months < 144)
+  context.is_non_splittable == true
 };
 
 @id("forbid_duplicate_caregiver_window")

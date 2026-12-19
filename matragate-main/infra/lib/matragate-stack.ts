@@ -335,7 +335,7 @@ export class MatraGateStack extends cdk.Stack {
         USE_AWS_SSM: 'true',
         USE_AWS_POLLY: 'true',
         USE_AWS_EVENTBRIDGE: 'true',
-        MIN_LOCK_SECONDS: '300',
+        MIN_LOCK_SECONDS: '60',
         MATRAGATE_AUTH_REQUIRED: 'true',
         POWERTOOLS_SERVICE_NAME: 'matragate',
         LOG_LEVEL: 'INFO',

@@ -219,7 +219,8 @@ def corroborate_extraction(
 
     Implements ADR-0002 & REQ-07:
     - labelVerified = True ONLY IF:
-      1. labelCompleteness == "complete" AND confidencePct >= 85 AND formulation not cut_blister/unknown
+      1. labelCompleteness is "complete" or "clipped" AND confidencePct >= 70 AND formulation not cut_blister/unknown
+         (a partly cut photo still counts when every salt and strength below was found on it)
       2. Every extracted ingredient has BOTH canonical salt/synonym AND numeric strength
          (matching mg/unit or mg/5mL equivalent) corroborated in Textract lines.
     - Never infers missing strength from catalog or LLM memory on cut/clipped strips.
@@ -334,10 +335,10 @@ def corroborate_extraction(
             entry["mgPerUnit"] = round(mg_per_unit, 4)
         normalized_ingredients.append(entry)
 
-    # Gate 1 + Gate 2: Fail closed unless complete, confident >= 85, and all salts+strengths corroborated
+    # Gate 1 + Gate 2: fail closed unless readable, confident >= 70, and every salt and strength corroborated
     label_verified = (
-        label_completeness == "complete"
-        and confidence_pct >= 85
+        label_completeness in {"complete", "clipped"}
+        and confidence_pct >= 70
         and formulation not in {"cut_blister", "unknown"}
         and len(normalized_ingredients) > 0
         and all_corroborated

@@ -102,12 +102,25 @@ def test_req07_low_confidence_or_glare_fails_closed() -> None:
         "brandName": "Calpol Drops",
         "formulation": "drops",
         "labelCompleteness": "complete",
-        "confidencePct": 82,
+        "confidencePct": 65,
         "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 100.0}],
     }
     textract_lines = ["Paracetamol IP 100 mg/ml"]
     result = corroborate_extraction(nova, textract_lines, aliases)
     assert result["labelVerified"] is False
+
+
+def test_partly_cut_photo_counts_when_salt_and_strength_are_both_read() -> None:
+    nova = {
+        "brandName": "Calpol 650",
+        "formulation": "tablet",
+        "labelCompleteness": "clipped",
+        "confidencePct": 72,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 650.0}],
+    }
+    assert corroborate_extraction(nova, ["Paracetamol IP 650 mg"], get_salt_aliases())["labelVerified"] is True
+    # ...but not when the strength itself is cut off.
+    assert corroborate_extraction(nova, ["Paracetamol IP"], get_salt_aliases())["labelVerified"] is False
 
 
 def test_req07_scissor_cut_dolo_strip_always_fails_closed() -> None:

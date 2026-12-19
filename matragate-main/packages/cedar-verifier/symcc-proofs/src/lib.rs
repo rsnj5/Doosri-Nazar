@@ -327,8 +327,8 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
         (
             "T5_unverified_label_never_permitted",
             "REQ-05.1",
-            "No unverified label or OCR confidence < 85% can ever be permitted",
-            "context.label_verified == false || context.ocr_confidence_pct < 85",
+            "No unverified label or OCR confidence < 70% can ever be permitted",
+            "context.label_verified == false || context.ocr_confidence_pct < 70",
         ),
         (
             "T6_kill_switch_dominance",
@@ -339,8 +339,8 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
         (
             "T8_unsafe_tablet_split_never_permitted",
             "REQ-06",
-            "No split tablet can ever be permitted if non-splittable or child under 144 months",
-            "context.is_split_tablet == true && (context.is_non_splittable == true || context.child_age_months < 144)",
+            "No capsule or modified-release tablet can ever be permitted split",
+            "context.is_split_tablet == true && context.is_non_splittable == true",
         ),
         (
             "T12_antihistamine_under_2y_never_permitted",

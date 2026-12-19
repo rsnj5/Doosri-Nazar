@@ -92,7 +92,7 @@ describe("MatraGate app", () => {
     expect(resolveFamilyAndChild().familyId).toBe("abc123");
   });
 
-  it("unreadable photo: picks Dolo 650 with a spelling slip, confirms it, and still blocks the split", async () => {
+  it("unreadable photo: picks Dolo 650 with a spelling slip, confirms it, and half a tablet is still too much for a toddler", async () => {
     await setUpChild();
     render(<App />);
     await screen.findByText(/Check a dose before giving it/);
@@ -261,5 +261,22 @@ describe("MatraGate app", () => {
 
     const ledger = await sim.getChildLedger("fam-home", "child-1");
     expect(ledger.nextEligibleAt.paracetamol).not.toBeNull();
+  });
+
+  it("half an ordinary tablet passes for an older child; slow-release tablets are never split", async () => {
+    await localSimulator.upsertChildProfile("fam-teen", "child-1", { name: "Teen", ageMonths: 156, weightKg: 45 });
+    const half = await localSimulator.evaluateDose({
+      familyId: "fam-teen",
+      childId: "child-1",
+      caregiverId: "Mom",
+      confirmedProductId: "dolo_650_tablet",
+      proposedAmount: 0.5,
+      proposedUnit: "tablet",
+      language: "en",
+    });
+    expect(half.ok && half.data.verdict).toBe("ALLOW");
+    const { mustNotSplit } = await import("./simulator");
+    expect(mustNotSplit("Pantosec D SR")).toBe(true);
+    expect(mustNotSplit("Dolo-650")).toBe(false);
   });
 });

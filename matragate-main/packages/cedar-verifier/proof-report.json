@@ -1,7 +1,7 @@
 {
   "verified": true,
   "solver": "This is cvc5 version 1.1.2",
-  "policySha256": "f52773ad4452b606ed92384fc604bd55daa7c81e52a1fc0611441f9002fa6fcb",
+  "policySha256": "f1e4ff8e2ce412274a37704ab9336ef5acdeac545ccca63450d036257462b836",
   "schemaSha256": "b40e56cce2d843cb88160defc0759f4dafac9692c967d0d1d4f4b92b395d3c33",
   "theorems": [
     {
@@ -95,7 +95,7 @@
     {
       "id": "T5_unverified_label_never_permitted",
       "requirement": "REQ-05.1",
-      "description": "No unverified label or OCR confidence < 85% can ever be permitted",
+      "description": "No unverified label or OCR confidence < 70% can ever be permitted",
       "requestEnvs": [
         "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
         "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
@@ -117,7 +117,7 @@
     {
       "id": "T8_unsafe_tablet_split_never_permitted",
       "requirement": "REQ-06",
-      "description": "No split tablet can ever be permitted if non-splittable or child under 144 months",
+      "description": "No capsule or modified-release tablet can ever be permitted split",
       "requestEnvs": [
         "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
         "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"

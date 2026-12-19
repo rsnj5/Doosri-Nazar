@@ -38,6 +38,14 @@ export const SAFETY_DISCLAIMER =
 const SIM_POLICY_SHA256 =
   "8e4c2a19f47b3d1e6c90b2a5d17f08c4e3219ab7d5f01a8c2d6e4f9031b7c5e2";
 
+/** Capsules and slow-release or enteric-coated tablets must never be split (same list as the backend). */
+const MUST_NOT_SPLIT_RE =
+  /\b(?:capsules?|caps?|sr|er|cr|xr|xl|mr|dr|dsr|ec|retard|sustained|extended|controlled|modified|delayed|prolonged|enteric)\b/i;
+
+export function mustNotSplit(name: string): boolean {
+  return MUST_NOT_SPLIT_RE.test(name);
+}
+
 interface ScenarioTemplate {
   brandName: string;
   productId: string | null;
@@ -465,7 +473,7 @@ function knownComposition(
       identificationLabel: IDENTIFICATION_LABELS[source],
     },
     containsCpmPeFdc: Boolean(item.containsCpmPeFdc || (names.has("chlorpheniramine") && names.has("phenylephrine"))),
-    isNonSplittable: Boolean(item.adultFormulation || (item.formulation === "tablet" && !item.splittable)),
+    isNonSplittable: mustNotSplit(item.displayName),
     textractBlockCount: 0,
   };
 }
@@ -1077,7 +1085,7 @@ export class LocalMatraGateSimulator {
     const c = cedarContext;
 
     if (c.kill_switch_active) deny("KILL_SWITCH_ACTIVE", "forbid_kill_switch_active");
-    if (!c.label_verified || c.ocr_confidence_pct < 85) deny("UNVERIFIABLE_LABEL", "forbid_unverified_or_clipped_label");
+    if (!c.label_verified || c.ocr_confidence_pct < 70) deny("UNVERIFIABLE_LABEL", "forbid_unverified_or_clipped_label");
     if (c.pcm_single_mg_per_kg_x100 > 1500 || c.ibu_single_mg_per_kg_x100 > 1000) {
       deny("SINGLE_DOSE_EXCEEDED", "forbid_single_dose_exceeded");
     }
@@ -1099,7 +1107,7 @@ export class LocalMatraGateSimulator {
     if (c.contains_cpm_pe_fdc && c.child_age_months < 48) deny("UNDER_4_RESTRICTED_FDC", "forbid_under_4_cpm_pe_fdc");
     if (c.ibu_single_mg_per_kg_x100 > 0 && c.child_age_months < 6) deny("UNDER_6M_IBUPROFEN", "forbid_under_6m_ibuprofen");
     if (c.child_age_months < 3) deny("UNDER_3M_DOCTOR_REQUIRED", "forbid_under_3m_doctor_required");
-    if (c.is_split_tablet && (c.is_non_splittable || c.child_age_months < 144)) {
+    if (c.is_split_tablet && c.is_non_splittable) {
       deny("UNSAFE_TABLET_SPLIT", "forbid_unsafe_tablet_split");
     }
     if (c.duplicate_window_active) deny("DUPLICATE_CAREGIVER_WINDOW", "forbid_duplicate_caregiver_window");

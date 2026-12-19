@@ -37,14 +37,15 @@
 - **Verification:** Rust `cedar-policy-symcc` Theorem `T4_under_4_cpm_pe_never_permitted` + `pytest` age boundary tests (`47` denied, `48` allowed).
 
 ### REQ-05 — Fail-Closed Label Integrity & Emergency Kill Switch Dominance
-- **REQ-05.1:** IF `context.label_verified == false` OR `context.ocr_confidence_pct < 85`, THEN THE SYSTEM SHALL return `DENY` with reason code `UNVERIFIABLE_LABEL` and matched Cedar policy `forbid_unverified_or_clipped_label`.
+- **REQ-05.1:** IF `context.label_verified == false` OR `context.ocr_confidence_pct < 70`, THEN THE SYSTEM SHALL return `DENY` with reason code `UNVERIFIABLE_LABEL` and matched Cedar policy `forbid_unverified_or_clipped_label`.
 - **REQ-05.2:** WHILE the SSM Parameter Store emergency kill switch (`/matragate/prod/kill-switch`) is `"true"` (`context.kill_switch_active == true`), THE SYSTEM SHALL return `DENY` for every evaluation with reason code `KILL_SWITCH_ACTIVE` and matched Cedar policy `forbid_kill_switch_active`.
 - **REQ-05.3 (Non-Vacuity):** THE POLICY SET SHALL admit at least one valid safe request where `ApproveDose` evaluates to `ALLOW` (preventing accidental always-deny regressions).
 - **Verification:** Rust `cedar-policy-symcc` Theorems `T5_unverified_label_never_permitted`, `T6_kill_switch_dominance`, and `T7_policy_non_vacuous`.
 
 ### REQ-06 — Unsafe Adult & Non-Splittable Tablet Splitting Prevention
-- **REQ-06.1:** WHEN `context.is_split_tablet == true` AND (`context.is_non_splittable == true` OR `context.child_age_months < 144`), THE SYSTEM SHALL return `DENY` with reason code `UNSAFE_TABLET_SPLIT` and matched Cedar policy `forbid_unsafe_tablet_split`.
-- **Clinical Rationale:** Prevents caregivers from splitting adult tablets (e.g., Dolo 650) or enteric-coated/sustained-release/FDC tablets for children, where uneven splitting and adult strengths cause severe dosing errors.
+- **REQ-06.1:** WHEN `context.is_split_tablet == true` AND `context.is_non_splittable == true`, THE SYSTEM SHALL return `DENY` with reason code `UNSAFE_TABLET_SPLIT` and matched Cedar policy `forbid_unsafe_tablet_split`.
+- **REQ-06.2:** `is_non_splittable` SHALL be true for capsules, for modified-release or enteric-coated tablets (name carries SR, ER, CR, XR, XL, MR, DR, DSR, EC, retard, sustained, extended, controlled, modified, delayed, prolonged or enteric), and for cut strips (`services/agent/agent/splitting.py`).
+- **Clinical Rationale:** Halving a capsule or a slow-release/enteric-coated tablet can release the whole dose at once or destroy it. Halving an ordinary tablet is allowed at any age; the single-dose and 24 h mg/kg limits still apply to the half, so half an adult tablet stays refused for a small child.
 - **Verification:** Cedar policy unit tests + `symcc` assertion `T8_unsafe_tablet_split_never_permitted`.
 
 ---
@@ -55,9 +56,9 @@
 - **REQ-07.1:** WHEN an image is submitted to `POST /v1/evaluate`, THE SYSTEM SHALL run Amazon Textract (`DetectDocumentText`) and Amazon Bedrock Nova multimodal extraction in parallel, prioritizing the printed generic salt composition panel (`"Each ml / Each 5 ml / Each tablet contains..."`) over brand-name lookup.
 - **REQ-07.2:** THE SYSTEM SHALL normalize extracted generic salt names deterministically via `saltAliases` (defined in `specs/contracts/fdc-catalog.schema.json`) into canonical active ingredients (`paracetamol`, `ibuprofen`, `mefenamic_acid`, `chlorpheniramine`, `phenylephrine`, etc.), enabling safety evaluation for any Indian local or national generic brand even when the brand name is absent from the curated top-20 catalog.
 - **REQ-07.3:** THE SYSTEM SHALL set `label_verified = true` ONLY IF:
-  1. Nova reports `label_completeness == "complete"` AND `confidence_pct >= 85`, AND
+  1. Nova reports `label_completeness` of `"complete"` or `"clipped"` AND `confidence_pct >= 70`, AND
   2. Both the canonical active salt(s) and numeric strength(s) extracted by Nova are corroborated by raw Textract OCR tokens.
-- **REQ-07.4:** IF a scissor-cut blister strip, foil glare, or blur hides active ingredient or strength text, THEN THE SYSTEM SHALL NOT infer missing strength from brand name or LLM memory and SHALL set `label_verified = false`.
+- **REQ-07.4:** A partly cut or glared photo counts only when every salt and its strength are still printed and read by both readers. IF a scissor-cut blister strip, foil glare, or blur hides active ingredient or strength text, THEN THE SYSTEM SHALL NOT infer missing strength from brand name or LLM memory and SHALL set `label_verified = false`.
 - **REQ-07.5:** The curated top-20 Indian OTC catalog (`catalog.v1.json`) SHALL act strictly as a secondary cross-check and cabinet helper; IF a verified printed concentration differs from a catalog default, THE SYSTEM SHALL use the higher (more conservative) concentration.
 - **Verification:** `pytest` unit tests covering unknown local-brand generic salt extraction, corroboration pass, mismatch fail-closed, scissor-cut foil fail-closed, and conservative max selection.
 
@@ -76,6 +77,7 @@
   1. An idempotency lock `Put` (`attribute_not_exists(PK)`),
   2. A conditional update on `STATE#LATEST` asserting `attribute_not_exists(PK) OR (#v = :expectedVersion AND :nowEpoch - lastDoseEpochSec >= :minLockSeconds)`,
   3. The immutable `DOSE#` event `Put`.
+  `minLockSeconds` is 60 in the deployed stack (`MIN_LOCK_SECONDS`): a second dose for the same child within 60 seconds of the last one is refused.
 - **REQ-09.2:** IF two caregivers submit commits concurrently for the same child, THEN DynamoDB SHALL commit exactly one (`201 Created`) and reject the second with HTTP `409 Conflict` (`code: "DUPLICATE_CAREGIVER_RACE"`).
 - **Verification:** Automated parallel concurrency test firing 5 simultaneous commits against `services/ledger` and asserting `1 × 201` + `4 × 409`.
 

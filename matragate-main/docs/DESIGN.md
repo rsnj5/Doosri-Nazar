@@ -150,7 +150,7 @@ sequenceDiagram
   2. Run **Amazon Bedrock Nova Pro / Lite** with a strict JSON schema prompt to identify formulation (`drops`, `syrup`, `tablet`, `cut_blister`, `unknown`), brand, active ingredients, strength, and whether the foil/label appears cut or obscured.
   3. **Corroboration Check (deterministic Python code):**
      - At least one numeric strength token from Nova must appear in Textract's raw OCR tokens (or match a verified FDC catalog entry whose full brand+variant string appears verbatim in Textract).
-     - If the strip is scissor-cut and the strength or active ingredient is missing, or confidence `< 85%`, set `label_verified = false`.
+     - If the strip is scissor-cut and the strength or active ingredient is missing, or confidence `< 70%`, set `label_verified = false`.
      - **Never allow the LLM to "fill in from memory" when foil text is physically clipped.**
 
 ### 5.3 Curated Indian FDC Ingredient Graph (`packages/fdc-graph/`)
@@ -222,7 +222,7 @@ Because Cedar supports 64-bit signed integers (`Long`) rather than IEEE floats, 
   - Paracetamol min inter-dose interval: **4.0 hours** → `40`
   - Ibuprofen max single dose: **10.00 mg/kg** → `1000`, max 24h: **30.00 mg/kg/day** → `3000`, blocked under **6 months** (`child_age_months < 6`)
   - CPM + Phenylephrine FDC: blocked under **48 months** (`child_age_months < 48`)
-  - Adult tablet splitting for young children: blocked when `is_adult_tablet && child_age_months < 144` or `is_non_splittable_formulation == true`
+  - Adult tablet splitting for young children: blocked for capsules and modified-release or enteric-coated tablets (`is_non_splittable == true`); ordinary tablets may be halved, and the mg/kg limits apply to the half
 
 ### 5.5 Cedar Policies & Rust `cedar-policy-symcc` Formal Proofs (`packages/cedar-verifier/`)
 
@@ -250,7 +250,7 @@ when { context.kill_switch_active == true };
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
   context.label_verified == false ||
-  context.ocr_confidence_pct < 85
+  context.ocr_confidence_pct < 70
 };
 
 @id("forbid_single_dose_exceeded")
@@ -292,7 +292,7 @@ when {
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
   context.is_split_tablet == true &&
-  (context.is_non_splittable == true || context.child_age_months < 144)
+  context.is_non_splittable == true
 };
 
 @id("forbid_duplicate_caregiver_window")
@@ -302,7 +302,7 @@ when { context.duplicate_window_active == true };
 
 #### Formal Proofs (`packages/cedar-verifier/symcc-proofs/`)
 A Rust crate using `cedar-policy-symcc` compiles `matragate.cedarschema` + `policies.cedar` to SMT and runs **5 formal assertions** in CI (`cargo test --release`):
-1. **Unverified Label Never Permitted:** `∀ req: (!req.label_verified || req.ocr_confidence_pct < 85) ⇒ DENY`
+1. **Unverified Label Never Permitted:** `∀ req: (!req.label_verified || req.ocr_confidence_pct < 70) ⇒ DENY`
 2. **Single-Dose Cap Invariant:** `∀ req: (req.pcm_single_mg_per_kg_x100 > 1500) ⇒ DENY`
 3. **24h Cumulative Cap Invariant:** `∀ req: (req.pcm_24h_projected_mg_per_kg_x100 > 6000) ⇒ DENY`
 4. **Under-4 CPM+PE Invariant:** `∀ req: (req.contains_cpm_pe_fdc && req.child_age_months < 48) ⇒ DENY`
