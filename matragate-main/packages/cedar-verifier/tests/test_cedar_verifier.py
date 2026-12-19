@@ -56,9 +56,9 @@ def _eval(ctx: dict, *, action: str = "ApproveDose", age_months: int | None = No
 
 @pytest.mark.parametrize("action", ["ApproveDose", "CommitDose"])
 def test_allow_verified_safe_dose_and_boundary_values(action: str) -> None:
-    # Exact safe boundary: 15.00 mg/kg PCM, 60.00 mg/kg/24h PCM, 4.0h interval, 85% OCR
+    # Exact safe boundary: 15.00 mg/kg PCM, 60.00 mg/kg/24h PCM, 4.0h interval, 70% OCR
     ctx = _safe_context(
-        ocr_confidence_pct=85,
+        ocr_confidence_pct=70,
         pcm_single_mg_per_kg_x100=1500,
         pcm_24h_projected_mg_per_kg_x100=6000,
         has_prior_pcm_dose=True,
@@ -79,7 +79,7 @@ def test_allow_verified_safe_dose_and_boundary_values(action: str) -> None:
     [
         ({"kill_switch_active": True}, "forbid_kill_switch_active", "KILL_SWITCH_ACTIVE"),
         ({"label_verified": False}, "forbid_unverified_or_clipped_label", "UNVERIFIABLE_LABEL"),
-        ({"ocr_confidence_pct": 84}, "forbid_unverified_or_clipped_label", "UNVERIFIABLE_LABEL"),
+        ({"ocr_confidence_pct": 69}, "forbid_unverified_or_clipped_label", "UNVERIFIABLE_LABEL"),
         ({"pcm_single_mg_per_kg_x100": 1501}, "forbid_single_dose_exceeded", "SINGLE_DOSE_EXCEEDED"),
         ({"ibu_single_mg_per_kg_x100": 1001}, "forbid_single_dose_exceeded", "SINGLE_DOSE_EXCEEDED"),
         ({"pcm_24h_projected_mg_per_kg_x100": 6001}, "forbid_cumulative_24h_exceeded", "CUMULATIVE_24H_LIMIT"),
@@ -101,11 +101,6 @@ def test_allow_verified_safe_dose_and_boundary_values(action: str) -> None:
         ),
         (
             {"is_split_tablet": True, "is_non_splittable": True, "child_age_months": 160},
-            "forbid_unsafe_tablet_split",
-            "UNSAFE_TABLET_SPLIT",
-        ),
-        (
-            {"is_split_tablet": True, "is_non_splittable": False, "child_age_months": 143},
             "forbid_unsafe_tablet_split",
             "UNSAFE_TABLET_SPLIT",
         ),
@@ -146,11 +141,16 @@ def test_age_boundary_allow_cases_for_cpm_pe_ibuprofen_and_split_tablet() -> Non
     )
     assert res_ibu["verdict"] == "ALLOW"
 
-    # >= 144 months allowed to split a splittable tablet
-    res_split = _eval(
-        _safe_context(child_age_months=144, is_split_tablet=True, is_non_splittable=False)
-    )
-    assert res_split["verdict"] == "ALLOW"
+    # An ordinary tablet may be halved at any age; the dose limits still apply to the half.
+    for age in (24, 143, 144):
+        res_split = _eval(
+            _safe_context(child_age_months=age, is_split_tablet=True, is_non_splittable=False)
+        )
+        assert res_split["verdict"] == "ALLOW"
+
+    # 70% photo-reader confidence is enough when both readers agree; 69% is not.
+    assert _eval(_safe_context(ocr_confidence_pct=70))["verdict"] == "ALLOW"
+    assert _eval(_safe_context(ocr_confidence_pct=69))["verdict"] == "DENY"
 
 
 def test_multi_rule_violations_surface_all_matched_reasons() -> None:

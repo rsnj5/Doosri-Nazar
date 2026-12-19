@@ -3,8 +3,8 @@ import { Annotations, Match, Template } from 'aws-cdk-lib/assertions';
 import { AwsSolutionsChecks } from 'cdk-nag';
 import { MatraGateStack } from '../lib/matragate-stack';
 
-function buildSynthesizedStack() {
-  const app = new cdk.App();
+function buildSynthesizedStack(context: Record<string, string> = {}) {
+  const app = new cdk.App({ context });
   const stack = new MatraGateStack(app, 'MatraGateStack', {
     env: { account: '123456789012', region: 'ap-south-1' },
   });
@@ -193,5 +193,32 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
       Match.stringLikeRegexp('AwsSolutions-.*'),
     );
     expect(errors).toEqual([]);
+  });
+});
+
+describe('Continue with Google (optional)', () => {
+  test('is off unless a Google client ID is given', () => {
+    const { template } = buildSynthesizedStack();
+    template.resourceCountIs('AWS::Cognito::UserPoolIdentityProvider', 0);
+    template.resourceCountIs('AWS::Cognito::UserPoolDomain', 0);
+  });
+
+  test('adds Google, a sign-in domain and the app return links; the secret stays in Secrets Manager', () => {
+    const { template, stack, nagReport } = buildSynthesizedStack({ googleClientId: 'abc.apps.googleusercontent.com' });
+    template.hasResourceProperties('AWS::Cognito::UserPoolIdentityProvider', {
+      ProviderName: 'Google',
+      ProviderDetails: Match.objectLike({
+        client_id: 'abc.apps.googleusercontent.com',
+        client_secret: Match.stringLikeRegexp('resolve:secretsmanager:matragate/google-oauth-client-secret'),
+      }),
+    });
+    template.resourceCountIs('AWS::Cognito::UserPoolDomain', 1);
+    template.hasResourceProperties('AWS::Cognito::UserPoolClient', {
+      SupportedIdentityProviders: ['COGNITO', 'Google'],
+      AllowedOAuthFlows: ['code'],
+      CallbackURLs: Match.arrayWith(['com.matragate.app://auth']),
+    });
+    expect(nagReport.violations).toEqual([]);
+    expect(Annotations.fromStack(stack).findError('*', Match.stringLikeRegexp('AwsSolutions-.*'))).toEqual([]);
   });
 });

@@ -93,8 +93,8 @@ async fn t5_unverified_label_never_permitted() {
     run_disjoint_proof(
         "T5_unverified_label_never_permitted",
         "REQ-05.1",
-        "No unverified label or OCR confidence < 85% permitted",
-        "context.label_verified == false || context.ocr_confidence_pct < 85",
+        "No unverified label or OCR confidence < 70% permitted",
+        "context.label_verified == false || context.ocr_confidence_pct < 70",
     )
     .await;
 }
@@ -130,8 +130,8 @@ async fn t8_unsafe_tablet_split_never_permitted() {
     run_disjoint_proof(
         "T8_unsafe_tablet_split_never_permitted",
         "REQ-06",
-        "No split tablet permitted if non-splittable or child < 144 months",
-        "context.is_split_tablet == true && (context.is_non_splittable == true || context.child_age_months < 144)",
+        "No capsule or modified-release tablet permitted split",
+        "context.is_split_tablet == true && context.is_non_splittable == true",
     )
     .await;
 }

@@ -38,48 +38,13 @@ export const SAFETY_DISCLAIMER =
 const SIM_POLICY_SHA256 =
   "8e4c2a19f47b3d1e6c90b2a5d17f08c4e3219ab7d5f01a8c2d6e4f9031b7c5e2";
 
-export const SAMPLE_CABINET_BOTTLES: CabinetItemInput[] = [
-  {
-    productId: "calpol_paediatric_drops_100",
-    displayName: "Calpol Paediatric Drops (100 mg/mL)",
-    formulation: "drops",
-    containsCpmPeFdc: false,
-    restrictedUnderMonths: null,
-    ingredients: [{ name: "paracetamol", mgPerMl: 100 }],
-    addedBy: "Mom",
-  },
-  {
-    productId: "calpol_paediatric_syrup_120",
-    displayName: "Calpol 120 Paediatric Suspension (24 mg/mL)",
-    formulation: "syrup",
-    containsCpmPeFdc: false,
-    restrictedUnderMonths: null,
-    ingredients: [{ name: "paracetamol", mgPerMl: 24 }],
-    addedBy: "Dad",
-  },
-  {
-    productId: "cpm_pe_pcm_cold_syrup",
-    displayName: "Sinarest New Syrup (PCM + CPM + PE)",
-    formulation: "syrup",
-    containsCpmPeFdc: true,
-    restrictedUnderMonths: 48,
-    ingredients: [
-      { name: "paracetamol", mgPerMl: 25 },
-      { name: "phenylephrine", mgPerMl: 1 },
-      { name: "chlorpheniramine", mgPerMl: 0.4 },
-    ],
-    addedBy: "Mom",
-  },
-  {
-    productId: "dolo_650_tablet",
-    displayName: "Dolo-650 Adult Tablet (650 mg)",
-    formulation: "tablet",
-    containsCpmPeFdc: false,
-    restrictedUnderMonths: 144,
-    ingredients: [{ name: "paracetamol", mgPerTablet: 650 }],
-    addedBy: "Dad",
-  },
-];
+/** Capsules and slow-release or enteric-coated tablets must never be split (same list as the backend). */
+const MUST_NOT_SPLIT_RE =
+  /\b(?:capsules?|caps?|sr|er|cr|xr|xl|mr|dr|dsr|ec|retard|sustained|extended|controlled|modified|delayed|prolonged|enteric)\b/i;
+
+export function mustNotSplit(name: string): boolean {
+  return MUST_NOT_SPLIT_RE.test(name);
+}
 
 interface ScenarioTemplate {
   brandName: string;
@@ -508,7 +473,7 @@ function knownComposition(
       identificationLabel: IDENTIFICATION_LABELS[source],
     },
     containsCpmPeFdc: Boolean(item.containsCpmPeFdc || (names.has("chlorpheniramine") && names.has("phenylephrine"))),
-    isNonSplittable: Boolean(item.adultFormulation || (item.formulation === "tablet" && !item.splittable)),
+    isNonSplittable: mustNotSplit(item.displayName),
     textractBlockCount: 0,
   };
 }
@@ -533,7 +498,7 @@ export class LocalMatraGateSimulator {
   private killSwitchActive = false;
 
   constructor() {
-    this.seedDefaults("fam-home", "aarav");
+    this.seedDefaults("fam-home", "child-1");
   }
 
   private childKey(familyId: string, childId: string): string {
@@ -546,44 +511,21 @@ export class LocalMatraGateSimulator {
       this.children.set(key, {
         familyId,
         childId,
-        name: "Aarav",
+        name: "",
         ageMonths: 28,
         weightKg: 13.0,
         stateVersion: 0,
         updatedAt: new Date().toISOString(),
+        profileSet: false,
       });
       this.stateVersions.set(key, 0);
       this.doses.set(key, []);
       this.reminders.set(key, []);
     }
-    if (!this.cabinets.has(familyId)) {
-      const nowIso = new Date().toISOString();
-      this.cabinets.set(familyId, [
-        {
-          ...SAMPLE_CABINET_BOTTLES[0],
-          addedBy: "Mom",
-          source: "label",
-          addedAt: nowIso,
-          expiry: "2028-03",
-          packSize: 15,
-          quantityRemaining: 15,
-          quantityUnit: "ml",
-        },
-        {
-          ...SAMPLE_CABINET_BOTTLES[2],
-          addedBy: "Mom",
-          source: "label",
-          addedAt: nowIso,
-          expiry: "2027-11",
-          packSize: 60,
-          quantityRemaining: 60,
-          quantityUnit: "ml",
-        },
-      ]);
-    }
+    if (!this.cabinets.has(familyId)) this.cabinets.set(familyId, []);
   }
 
-  reset(familyId = "fam-home", childId = "aarav"): void {
+  reset(familyId = "fam-home", childId = "child-1"): void {
     const key = this.childKey(familyId, childId);
     this.children.delete(key);
     this.stateVersions.delete(key);
@@ -620,6 +562,7 @@ export class LocalMatraGateSimulator {
       weightKg: input.weightKg,
       stateVersion: ver,
       updatedAt: new Date().toISOString(),
+      profileSet: true,
     };
     this.children.set(key, updated);
     return { ...updated };
@@ -696,7 +639,7 @@ export class LocalMatraGateSimulator {
   }
 
   async getCabinet(familyId: string): Promise<CabinetResponse> {
-    this.seedDefaults(familyId, "aarav");
+    this.seedDefaults(familyId, "child-1");
     return this.cabinetResponse(familyId);
   }
 
@@ -745,7 +688,7 @@ export class LocalMatraGateSimulator {
    * claims a hand-entered composition was verified from the label.
    */
   async addCabinetItem(familyId: string, input: CabinetAddRequest): Promise<SimResult<CabinetResponse>> {
-    this.seedDefaults(familyId, "aarav");
+    this.seedDefaults(familyId, "child-1");
     const edits: CabinetStockEdit = {
       expiry: (input as CabinetStockEdit).expiry,
       quantityRemaining: (input as CabinetStockEdit).quantityRemaining,
@@ -778,7 +721,7 @@ export class LocalMatraGateSimulator {
     productId: string,
     changes: CabinetStockEdit
   ): Promise<SimResult<CabinetResponse>> {
-    this.seedDefaults(familyId, "aarav");
+    this.seedDefaults(familyId, "child-1");
     const invalid = this.validateEdits(changes);
     if (invalid) return invalid;
     const items = this.cabinets.get(familyId) ?? [];
@@ -791,7 +734,7 @@ export class LocalMatraGateSimulator {
   }
 
   async removeCabinetItem(familyId: string, productId: string): Promise<CabinetResponse> {
-    this.seedDefaults(familyId, "aarav");
+    this.seedDefaults(familyId, "child-1");
     const items = (this.cabinets.get(familyId) ?? []).filter((i) => i.productId !== productId);
     this.cabinets.set(familyId, items);
     return this.cabinetResponse(familyId);
@@ -870,7 +813,7 @@ export class LocalMatraGateSimulator {
     familyId: string,
     input: { imageBase64?: string; demoScenarioId?: string; addedBy: string }
   ): Promise<SimResult<CabinetResponse>> {
-    this.seedDefaults(familyId, "aarav");
+    this.seedDefaults(familyId, "child-1");
     const tpl = input.demoScenarioId ? SCENARIO_TEMPLATES[input.demoScenarioId as DemoScenarioId] : undefined;
     const candidate = tpl ? this.candidateFromTemplate(tpl) : null;
     if (!candidate) {
@@ -1142,7 +1085,7 @@ export class LocalMatraGateSimulator {
     const c = cedarContext;
 
     if (c.kill_switch_active) deny("KILL_SWITCH_ACTIVE", "forbid_kill_switch_active");
-    if (!c.label_verified || c.ocr_confidence_pct < 85) deny("UNVERIFIABLE_LABEL", "forbid_unverified_or_clipped_label");
+    if (!c.label_verified || c.ocr_confidence_pct < 70) deny("UNVERIFIABLE_LABEL", "forbid_unverified_or_clipped_label");
     if (c.pcm_single_mg_per_kg_x100 > 1500 || c.ibu_single_mg_per_kg_x100 > 1000) {
       deny("SINGLE_DOSE_EXCEEDED", "forbid_single_dose_exceeded");
     }
@@ -1164,7 +1107,7 @@ export class LocalMatraGateSimulator {
     if (c.contains_cpm_pe_fdc && c.child_age_months < 48) deny("UNDER_4_RESTRICTED_FDC", "forbid_under_4_cpm_pe_fdc");
     if (c.ibu_single_mg_per_kg_x100 > 0 && c.child_age_months < 6) deny("UNDER_6M_IBUPROFEN", "forbid_under_6m_ibuprofen");
     if (c.child_age_months < 3) deny("UNDER_3M_DOCTOR_REQUIRED", "forbid_under_3m_doctor_required");
-    if (c.is_split_tablet && (c.is_non_splittable || c.child_age_months < 144)) {
+    if (c.is_split_tablet && c.is_non_splittable) {
       deny("UNSAFE_TABLET_SPLIT", "forbid_unsafe_tablet_split");
     }
     if (c.duplicate_window_active) deny("DUPLICATE_CAREGIVER_WINDOW", "forbid_duplicate_caregiver_window");

@@ -627,11 +627,13 @@ permit(
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when { context.kill_switch_active == true };
 
+// The label counts only when both readers agree on every salt and its mg, and the photo
+// reader is at least 70% confident.
 @id("forbid_unverified_or_clipped_label")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
   context.label_verified == false ||
-  context.ocr_confidence_pct < 85
+  context.ocr_confidence_pct < 70
 };
 
 @id("forbid_single_dose_exceeded")
@@ -682,11 +684,13 @@ when {
   context.child_age_months < 6
 };
 
+// Ordinary tablets may be halved (the dose limits still apply to the half). Capsules and
+// slow-release or enteric-coated tablets (SR, ER, CR, XR, MR, DSR, EC) must never be split.
 @id("forbid_unsafe_tablet_split")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
   context.is_split_tablet == true &&
-  (context.is_non_splittable == true || context.child_age_months < 144)
+  context.is_non_splittable == true
 };
 
 @id("forbid_duplicate_caregiver_window")
@@ -1072,11 +1076,12 @@ class _FallbackInMemoryLedgerClient:
             self._children[key] = {
                 "familyId": family_id,
                 "childId": child_id,
-                "name": "Aarav",
+                "name": "",
                 "ageMonths": 28,
                 "weightKg": 13.0,
                 "stateVersion": 0,
                 "updatedAt": self._iso(now),
+                "profileSet": False,
             }
             self._states[key] = {"version": 0, "lastDoseEpochSec": None, "lastCaregiverId": None}
             self._doses.setdefault(key, [])
@@ -1099,6 +1104,7 @@ class _FallbackInMemoryLedgerClient:
                 "weightKg": float(weight_kg),
                 "stateVersion": int(state["version"]),
                 "updatedAt": self._iso(now),
+                "profileSet": True,
             }
             self._children[key] = profile
             self._doses.setdefault(key, [])
@@ -1333,7 +1339,7 @@ def ledger_get_child_ledger(
         )
     except KeyError:
         ledger_upsert_child(
-            client, family_id, child_id, name="Aarav", age_months=28, weight_kg=13.0
+            client, family_id, child_id, name="", age_months=28, weight_kg=13.0
         )
         res = _call_ledger_method(
             client,
@@ -1344,7 +1350,7 @@ def ledger_get_child_ledger(
         )
     if res is None:
         ledger_upsert_child(
-            client, family_id, child_id, name="Aarav", age_months=28, weight_kg=13.0
+            client, family_id, child_id, name="", age_months=28, weight_kg=13.0
         )
         res = _call_ledger_method(
             client,
@@ -1353,6 +1359,9 @@ def ledger_get_child_ledger(
             child_id=child_id,
             now_epoch_sec=now_epoch_sec,
         )
+    child = res.get("child") if isinstance(res, dict) else None
+    if isinstance(child, dict) and not str(child.get("name") or "").strip():
+        child["profileSet"] = False
     return res
 
 

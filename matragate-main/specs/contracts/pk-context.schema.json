@@ -41,7 +41,7 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 100,
-      "description": "Integer confidence percentage (0-100); values < 85 fail closed."
+      "description": "Integer confidence percentage (0-100); values < 70 fail closed."
     },
     "kill_switch_active": {
       "type": "boolean",

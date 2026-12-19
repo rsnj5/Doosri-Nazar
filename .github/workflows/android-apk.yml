@@ -1,0 +1,63 @@
+name: Android app (APK)
+
+# Builds an installable MatraGate APK. Download it from the run's "Artifacts" section.
+# Set these under Settings > Secrets and variables > Actions > Variables (they are public values,
+# taken from the AWS stack outputs): VITE_API_BASE_URL, VITE_COGNITO_CLIENT_ID, VITE_COGNITO_DOMAIN.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "matragate-main/web/**"
+      - ".github/workflows/android-apk.yml"
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: matragate-main/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: matragate-main/web/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npx vitest run
+
+      - name: Build the app
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_COGNITO_CLIENT_ID: ${{ vars.VITE_COGNITO_CLIENT_ID }}
+          VITE_COGNITO_DOMAIN: ${{ vars.VITE_COGNITO_DOMAIN }}
+          VITE_COGNITO_REGION: ap-south-1
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::warning::VITE_API_BASE_URL is not set, so this APK runs the offline simulator."
+          fi
+          npm run build
+          npx cap sync android
+
+      - name: Build the APK
+        working-directory: matragate-main/web/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MatraGate-android-apk
+          path: matragate-main/web/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

@@ -1,19 +1,53 @@
 import { LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { acceptInvite, createFamily, getMe, type MeResponse } from "../api";
-import { AuthError, confirmSignUp, isSignedIn, resendCode, signIn, signOut, signUp } from "../auth";
+import {
+  AuthError,
+  completeGoogleSignIn,
+  confirmSignUp,
+  GOOGLE_ENABLED,
+  isSignedIn,
+  isSignInReturn,
+  NATIVE_REDIRECT,
+  resendCode,
+  signIn,
+  signOutEverywhere,
+  signUp,
+  startGoogleSignIn,
+} from "../auth";
 
 type Step = "signIn" | "signUp" | "confirm";
 
+const INVITE_KEY = "matragate.pendingInvite";
+
+/** The invite code from the link; kept across the Google sign-in round trip. */
 function inviteFromUrl(): string | null {
-  const code = new URL(window.location.href).searchParams.get("invite");
-  return code && /^[A-Za-z0-9]{6,20}$/.test(code) ? code.toUpperCase() : null;
+  const fromUrl = new URL(window.location.href).searchParams.get("invite");
+  const code = fromUrl ?? localStorage.getItem(INVITE_KEY);
+  if (!code || !/^[A-Za-z0-9]{6,20}$/.test(code)) return null;
+  localStorage.setItem(INVITE_KEY, code.toUpperCase());
+  return code.toUpperCase();
 }
 
 function clearInviteFromUrl(): void {
+  localStorage.removeItem(INVITE_KEY);
   const url = new URL(window.location.href);
   url.searchParams.delete("invite");
   window.history.replaceState(null, "", url.toString());
+}
+
+function clearSignInReturnFromUrl(): void {
+  const url = new URL(window.location.href);
+  for (const k of ["code", "state", "error", "error_description"]) url.searchParams.delete(k);
+  window.history.replaceState(null, "", url.toString());
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+      <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.6 3.8-5.5 3.8-3.3 0-6-2.7-6-6.1s2.7-6.1 6-6.1c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.8 3.2 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z" />
+    </svg>
+  );
 }
 
 const inputClass =
@@ -73,11 +107,40 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     if (signedIn) void run(loadFamilies);
   }, [signedIn, loadFamilies]);
 
+  // Google sign-in coming back: as a page load on the web, as an app link on Android.
+  useEffect(() => {
+    const finish = (url: string) =>
+      void run(async () => {
+        await completeGoogleSignIn(url);
+        setSignedIn(true);
+      });
+    if (isSignInReturn(window.location.href)) {
+      const url = window.location.href;
+      clearSignInReturnFromUrl();
+      finish(url);
+    }
+    let remove: (() => void) | undefined;
+    const cap = (globalThis as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap?.isNativePlatform?.()) {
+      void (async () => {
+        const [{ App: CapApp }, { Browser }] = await Promise.all([import("@capacitor/app"), import("@capacitor/browser")]);
+        const handle = await CapApp.addListener("appUrlOpen", ({ url }) => {
+          if (!url.startsWith(NATIVE_REDIRECT)) return;
+          void Browser.close().catch(() => undefined);
+          if (isSignInReturn(url)) finish(url);
+        });
+        remove = () => void handle.remove();
+      })();
+    }
+    return () => remove?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSignOut = () => {
-    signOut();
     setSignedIn(false);
     setMe(null);
     setFamilyId(null);
+    void signOutEverywhere();
   };
 
   if (signedIn && familyId) return <>{children(familyId, handleSignOut)}</>;
@@ -87,7 +150,8 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
       <section className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/95 p-5 space-y-3 shadow-xl">
         <h1 className="text-lg font-bold">MatraGate</h1>
         <p className="text-xs text-slate-400">
-          Safety double-check tool only — NOT medical advice. Always confirm with a doctor or pharmacist.
+          Double-check your child's medicine doses with your partner. Not medical advice — when unsure, ask a doctor
+          or pharmacist.
         </p>
         {body}
         {message && (
@@ -104,7 +168,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     return card(
       <div className="space-y-4">
         <p className="text-sm text-slate-300">
-          Signed in as <strong>{me.email}</strong>. Set up your family to start.
+          Signed in as <strong>{me.email}</strong>. Start your family, or join your partner's.
         </p>
         <button
           type="button"
@@ -118,7 +182,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           }
         >
           <Users className="mr-1 inline h-4 w-4" aria-hidden="true" />
-          Create our family
+          Start our family
         </button>
         <form
           className="space-y-2"
@@ -131,7 +195,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           }}
         >
           <label className="block text-xs text-slate-400">
-            Or join with the invite code from your partner
+            Or type the invite code your partner sent you
             <input
               className={`${inputClass} mt-1 uppercase tracking-widest`}
               value={inviteCode}
@@ -145,7 +209,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           </button>
         </form>
         <button type="button" onClick={handleSignOut} className="text-xs text-slate-400 underline">
-          Sign out
+          Log out
         </button>
       </div>
     );
@@ -202,6 +266,24 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
         <p className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
           Your partner invited you. Sign in or create an account to join.
         </p>
+      )}
+      {GOOGLE_ENABLED && (
+        <>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void run(startGoogleSignIn)}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 px-3 py-2 text-sm font-semibold text-slate-900"
+          >
+            <GoogleIcon />
+            Continue with Google
+          </button>
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <span className="h-px flex-1 bg-slate-800" />
+            or use email
+            <span className="h-px flex-1 bg-slate-800" />
+          </div>
+        </>
       )}
       <input className={inputClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" required />
       <input

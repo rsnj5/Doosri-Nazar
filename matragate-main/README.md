@@ -41,11 +41,16 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | Levocetirizine, 12 years and over | 5 mg | 5 mg | 24 h | |
 | Anything else (mefenamic acid, CPM, PE, …) | — | — | — | **Not checked — ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
 
+Other checks on every dose:
+- **Label:** the photo counts only when Nova and Textract both read every salt and its mg, and Nova is at least 70% confident. A partly cut photo is fine if the salt and mg are still visible.
+- **Halving tablets:** ordinary tablets may be halved; the limits above apply to the half. Capsules and slow-release or enteric-coated tablets (SR, ER, CR, XR, MR, DSR, EC…) are never split.
+- **Same dose twice:** a second dose logged within 60 seconds of the last one is blocked, so two parents tapping at once can't double-dose.
+
 Paracetamol and ibuprofen use the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). Cetirizine and levocetirizine use age-band limits from product labels (US FDA Drug Facts / prescribing information and UK SmPCs); where those labels differ, the stricter value is used (REQ-17). Each minimum gap applies to the next dose of that same medicine: the 4 h paracetamol gap, for example, does not block a cetirizine-only dose (Calpol leaflet and NHS: gap between paracetamol doses; Drugs.com and Patient.info list no cetirizine–paracetamol interaction). Switching between paracetamol and ibuprofen is blocked inside the other medicine's gap, because the NHS advises not giving them together and only alternating them if a doctor or nurse says to (REQ-03.4, `PCM_IBU_SWITCH_NEEDS_ADVICE`). Combination products such as Ibugesic Plus or Combiflam are checked against both limits; ask a pharmacist before using them in a child. The limits are encoded as written; the app itself has not been clinically validated.
 
 ### Family sharing, cabinet and reminders
 
-- **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). The first parent taps **Create our family**; **Share with your partner** then makes a one-time invite link (`?invite=…`, valid 48 hours). The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
+- **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). Parents can also tap **Continue with Google** (docs/DEPLOY.md section 10). The first parent taps **Start our family**; **Invite** then makes a one-time invite link (`?invite=…`, valid 48 hours). **Log out** is in the header. The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
 - **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
 - **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it. In the deployed app, tap **Turn on phone notifications** and both parents' phones get a notification when the reminder is due, even with the app closed (Web Push through EventBridge Scheduler, REQ-16). On iPhone, add the app to the Home Screen first. If a parent already marked the reminder, no notification is sent. When one parent logs a dose, the other parent's phone gets a "Dose logged" notification too, so nobody gives a second dose by mistake.
 - **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
@@ -60,7 +65,7 @@ Paracetamol and ibuprofen use the usual pediatric weight-based limits in standar
 | --- | --- | --- |
 | **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
 | **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
-| **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
+| **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + plain-language PWA and Android app (Capacitor, `web/android`) |
 | **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-16`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 7 ADRs |
 
 ---

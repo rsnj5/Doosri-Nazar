@@ -61,14 +61,14 @@ def test_cut_strip_offers_picker_and_confirmed_product_runs_check(ledger: Any) -
     assert dolo["composition"] == "Paracetamol 650 mg per tablet"
     assert res["cabinetOffer"] is None
 
-    # Parent confirms "Dolo 650": the check now runs on catalog composition, and the
-    # adult tablet is still refused for a 5-year-old (half tablet split + > 15 mg/kg).
+    # Parent confirms "Dolo 650": the check now runs on catalog composition, and half the
+    # adult tablet is still refused for this child (> 15 mg/kg). Halving itself is allowed.
     status, res = _evaluate(ledger, confirmedProductId="dolo_650_tablet", proposedAmount=0.5, proposedUnit="tablet")
     assert status == 200
     assert res["extraction"]["identificationSource"] == "parent_confirmed"
     assert res["extraction"]["identificationLabel"] == "Confirmed by you"
     assert res["verdict"] == "DENY"
-    assert "UNSAFE_TABLET_SPLIT" in res["reasonCodes"]
+    assert "UNSAFE_TABLET_SPLIT" not in res["reasonCodes"]
     assert "SINGLE_DOSE_EXCEEDED" in res["reasonCodes"]
 
 

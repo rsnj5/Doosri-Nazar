@@ -1,8 +1,6 @@
-import { Share2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   addCabinetItem,
-  ApiCommitError,
   candidatesFromError,
   commitDose,
   createInvite,
@@ -11,7 +9,6 @@ import {
   getCabinet,
   getChildLedger,
   getHealth,
-  IS_LIVE_AWS,
   removeCabinetItem,
   resolveReminder,
   scanToCabinet,
@@ -20,36 +17,43 @@ import {
 } from "./api";
 import { AUTH_ENABLED, currentEmail } from "./auth";
 import { AuthGate } from "./components/AuthGate";
-import { AwsProofHud } from "./components/AwsProofHud";
 import { ChildLedgerBar } from "./components/ChildLedgerBar";
 import { DisclaimerBar } from "./components/DisclaimerBar";
 import { MedicineCabinetStrip } from "./components/MedicineCabinetStrip";
 import { IdentifyPicker, type PickedProduct } from "./components/IdentifyPicker";
 import { ReminderPanel } from "./components/ReminderPanel";
-import { DEMO_SCENARIO_CARDS, ScanCheckForm } from "./components/ScanCheckForm";
+import { ScanCheckForm } from "./components/ScanCheckForm";
+import { friendlyError } from "./friendly";
 import { VerdictCard } from "./components/VerdictCard";
 import type {
-  AwsProof,
   CabinetItem,
   CabinetResponse,
   CabinetStockEdit,
   CaregiverId,
   ChildProfileInput,
-  DemoScenarioId,
   EvaluateRequest,
   EvaluateResponse,
   HealthResponse,
   LanguageCode,
   LedgerResponse,
   ProposedUnit,
-  RacePhoneOutcome,
-  RaceSimulationResult,
   Reminder,
   ReminderInput,
 } from "./types";
 
 const POLL_INTERVAL_MS = 5000;
-const DEFAULT_CHILD_ID = "aarav";
+const DEFAULT_CHILD_ID = "child-1";
+const CAREGIVER_KEY = "matragate.caregiver";
+const LANGUAGE_KEY = "matragate.language";
+
+function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return allowed.includes(v as T) ? (v as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function randomId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -122,9 +126,16 @@ function FamilyApp({
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [cabinet, setCabinet] = useState<CabinetResponse | null>(null);
 
-  const [caregiverId, setCaregiverId] = useState<CaregiverId>("Mom");
-  const [language, setLanguage] = useState<LanguageCode>("en");
-  const [selectedScenario, setSelectedScenario] = useState<DemoScenarioId | null>("drops_mixup_5ml");
+  const [caregiverId, setCaregiverIdState] = useState<CaregiverId>(() => stored(CAREGIVER_KEY, ["Mom", "Dad"] as const, "Mom"));
+  const [language, setLanguage] = useState<LanguageCode>(() => stored(LANGUAGE_KEY, ["en", "hi"] as const, "en"));
+  const setCaregiverId = (cg: CaregiverId) => {
+    setCaregiverIdState(cg);
+    try {
+      localStorage.setItem(CAREGIVER_KEY, cg);
+    } catch {
+      /* private mode */
+    }
+  };
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [proposedAmount, setProposedAmount] = useState<string>("5");
@@ -135,12 +146,11 @@ function FamilyApp({
   const [committing, setCommitting] = useState(false);
   const [committedDoseId, setCommittedDoseId] = useState<string | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
-  const [raceRunning, setRaceRunning] = useState(false);
-  const [raceResult, setRaceResult] = useState<RaceSimulationResult | null>(null);
   const [addedToCabinet, setAddedToCabinet] = useState(false);
   const [activeReminder, setActiveReminder] = useState<Reminder | null>(null);
   const [reminderMessage, setReminderMessage] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const lastEvalInput = useRef<{ cabinetProductId?: string; confirmedProductId?: string } | null>(null);
 
   const refreshState = useCallback(async () => {
@@ -153,8 +163,10 @@ function FamilyApp({
       setHealth(h);
       setLedger(l);
       setCabinet(c);
+      setLoadError(false);
     } catch {
       // Keep the last good state; the next poll retries.
+      setLoadError(true);
     }
   }, [FAMILY_ID, CHILD_ID]);
 
@@ -187,19 +199,19 @@ function FamilyApp({
         // Signed-in mode: a one-time invite code, valid 48 hours. The family ID alone grants nothing.
         const invite = await createInvite(FAMILY_ID);
         url.searchParams.set("invite", invite.code);
-        note = `Invite code ${invite.code} — works once, for 48 hours. Your partner signs in with their own account to join.`;
+        note = `Invite sent. Your partner can also type the code ${invite.code} after signing in. It works once, within 48 hours.`;
       } else {
         url.searchParams.set("family", FAMILY_ID);
-        note = "Link copied. Offline demo: anyone with this link can see and log doses.";
+        note = "Link copied. Anyone with this link can see and log doses.";
       }
     } catch (err) {
-      setShareMessage(err instanceof ApiCommitError ? err.message : "Could not create an invite.");
+      setShareMessage(friendlyError(err, "Couldn't create an invite. Try again."));
       return;
     }
     const link = url.toString();
     try {
       if (typeof navigator.share === "function") {
-        await navigator.share({ title: "MatraGate family ledger", text: "Join our child's shared dose log", url: link });
+        await navigator.share({ title: "MatraGate", text: "Join me on MatraGate to share our child's medicine log", url: link });
         setShareMessage(note);
         return;
       }
@@ -212,7 +224,6 @@ function FamilyApp({
 
   const runEvaluation = useCallback(
     async (overrides?: {
-      scenarioId?: DemoScenarioId | null;
       imgB64?: string | null;
       amount?: number;
       unit?: ProposedUnit;
@@ -225,7 +236,6 @@ function FamilyApp({
       setEvaluating(true);
       setCommittedDoseId(null);
       setCommitError(null);
-      setRaceResult(null);
       setAddedToCabinet(false);
 
       const amt = overrides?.amount ?? (parseFloat(proposedAmount) || 5);
@@ -233,7 +243,6 @@ function FamilyApp({
       const lang = overrides?.lang ?? language;
       const cg = overrides?.cg ?? caregiverId;
       const img = overrides?.imgB64 !== undefined ? overrides.imgB64 : imageBase64;
-      const scen = overrides?.scenarioId !== undefined ? overrides.scenarioId : selectedScenario;
       const known =
         overrides?.cabinetProductId || overrides?.confirmedProductId
           ? { cabinetProductId: overrides.cabinetProductId, confirmedProductId: overrides.confirmedProductId }
@@ -255,21 +264,19 @@ function FamilyApp({
             ? { confirmedProductId: known.confirmedProductId }
             : img
               ? { imageBase64: img }
-              : scen
-                ? { demoScenarioId: scen }
-                : {}),
+              : {}),
       };
 
       try {
         const res = await evaluateDose(req);
         setEvaluation(res);
       } catch (err) {
-        setCommitError(err instanceof Error ? err.message : "Evaluation failed");
+        setCommitError(friendlyError(err, "Couldn't check this dose. Try again."));
       } finally {
         setEvaluating(false);
       }
     },
-    [FAMILY_ID, CHILD_ID, caregiverId, imageBase64, language, proposedAmount, proposedUnit, selectedScenario]
+    [FAMILY_ID, CHILD_ID, caregiverId, imageBase64, language, proposedAmount, proposedUnit]
   );
 
   const handleUpdateProfile = async (input: ChildProfileInput) => {
@@ -291,21 +298,24 @@ function FamilyApp({
       setCabinet(updated);
       setAddedToCabinet(true);
     } catch (err) {
-      setCommitError(err instanceof ApiCommitError ? `${err.code}: ${err.message}` : "Could not add to cabinet");
+      setCommitError(friendlyError(err, "Couldn't save this medicine. Try again."));
     }
   };
 
-  const handleScanToCabinet = async (input: { demoScenarioId?: DemoScenarioId; imageBase64?: string }) => {
+  const handleScanToCabinet = async (input: { imageBase64: string }) => {
     try {
       const updated = await scanToCabinet(FAMILY_ID, { ...input, addedBy: caregiverId });
       setCabinet(updated);
-      return `Added ${updated.addedItem?.displayName ?? "medicine"} — verified from label.`;
+      return `Saved ${updated.addedItem?.displayName ?? "the medicine"}.`;
     } catch (err) {
       const candidates = candidatesFromError(err);
+      if (!candidates.length && !(err instanceof Error && "code" in err && (err as { code: string }).code === "UNVERIFIABLE_LABEL")) {
+        return friendlyError(err, "Couldn't save this medicine. Try again.");
+      }
       const hint = candidates.length
-        ? ` Possible matches: ${candidates.map((c) => c.displayName).join(", ")}. Use "Pick from list" if you are sure.`
+        ? ` It might be ${candidates.map((c) => c.displayName).join(", ")} — use "Choose from list" if you are sure.`
         : "";
-      return `Not added: the label could not be verified. Photograph the back of the strip or the box.${hint}`;
+      return `Couldn't read the label clearly. Photograph the side that lists what each ml or tablet contains.${hint}`;
     }
   };
 
@@ -317,13 +327,14 @@ function FamilyApp({
   const handleCreateReminder = async (input: ReminderInput): Promise<string | null> => {
     try {
       const r = await createReminder(FAMILY_ID, CHILD_ID, input);
-      setReminderMessage(`Reminder set for ${new Date(r.dueAt).toLocaleString()}.`);
+      setReminderMessage(`Reminder set for ${new Date(r.dueAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.`);
       setLedger(await getChildLedger(FAMILY_ID, CHILD_ID));
       return null;
     } catch (err) {
-      let msg = err instanceof ApiCommitError ? err.message : "Could not set the reminder";
-      if (err instanceof ApiCommitError && typeof err.details.earliestAt === "string") {
-        msg += ` Earliest: ${new Date(err.details.earliestAt).toLocaleString()}.`;
+      let msg = friendlyError(err, "Couldn't set the reminder. Try again.");
+      const earliest = (err as { details?: Record<string, unknown> })?.details?.earliestAt;
+      if (typeof earliest === "string") {
+        msg += ` The earliest is ${new Date(earliest).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.`;
       }
       setReminderMessage(msg);
       return msg;
@@ -347,7 +358,7 @@ function FamilyApp({
       await resolveReminder(FAMILY_ID, CHILD_ID, reminder.reminderId, { status: "skipped", caregiverId });
       setReminderMessage(`Marked "${reminder.displayName}" as not given.`);
     } catch (err) {
-      setReminderMessage(err instanceof ApiCommitError ? err.message : "Could not update the reminder");
+      setReminderMessage(friendlyError(err, "Couldn't update the reminder. Try again."));
     }
     if (activeReminder?.reminderId === reminder.reminderId) setActiveReminder(null);
     setLedger(await getChildLedger(FAMILY_ID, CHILD_ID));
@@ -376,28 +387,22 @@ function FamilyApp({
     const { amount, unit } = defaultAmountFor(item);
     setImageBase64(null);
     setImagePreview(null);
-    setSelectedScenario(null);
     setProposedAmount(String(amount));
     setProposedUnit(unit);
     void runEvaluation({ cabinetProductId: item.productId, imgB64: null, amount, unit });
-  };
-
-  const handleSelectScenario = (card: (typeof DEMO_SCENARIO_CARDS)[number]) => {
-    setImageBase64(null);
-    setImagePreview(null);
-    setSelectedScenario(card.id);
-    setProposedAmount(String(card.defaultAmount));
-    setProposedUnit(card.defaultUnit);
-    void runEvaluation({
-      scenarioId: card.id,
-      imgB64: null,
-      amount: card.defaultAmount,
-      unit: card.defaultUnit,
-    });
+    if (typeof document !== "undefined") {
+      const el = document.getElementById("check-section");
+      if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
 
   const handleLanguageChange = (nextLang: LanguageCode) => {
     setLanguage(nextLang);
+    try {
+      localStorage.setItem(LANGUAGE_KEY, nextLang);
+    } catch {
+      /* private mode */
+    }
     if (evaluation) {
       void runEvaluation({ lang: nextLang, reuseLastIdentification: true });
     }
@@ -428,17 +433,13 @@ function FamilyApp({
           });
           setReminderMessage(`"${activeReminder.displayName}" marked as given and logged.`);
         } catch (err) {
-          setReminderMessage(err instanceof ApiCommitError ? err.message : "Dose logged; reminder not updated");
+          setReminderMessage(friendlyError(err, "The dose was logged, but the reminder wasn't updated."));
         }
         setActiveReminder(null);
       }
       await refreshState();
     } catch (err) {
-      if (err instanceof ApiCommitError) {
-        setCommitError(`${err.code}: ${err.message}`);
-      } else {
-        setCommitError("Commit blocked by authorization or concurrency guard.");
-      }
+      setCommitError(friendlyError(err, "The dose was not logged. Check it again before giving it."));
       const updatedLedger = await getChildLedger(FAMILY_ID, CHILD_ID);
       setLedger(updatedLedger);
     } finally {
@@ -446,202 +447,109 @@ function FamilyApp({
     }
   };
 
-  const handleSimulateRace = async () => {
-    if (!evaluation || evaluation.verdict !== "ALLOW" || !evaluation.evalToken) {
-      return;
-    }
-    setRaceRunning(true);
-    setCommitError(null);
-
-    const reqA = {
-      familyId: FAMILY_ID,
-      childId: CHILD_ID,
-      caregiverId: "Mom",
-      evalToken: evaluation.evalToken,
-      expectedVersion: evaluation.expectedVersion,
-      idempotencyKey: makeIdempotencyKey("race-mom"),
-    };
-    const reqB = {
-      familyId: FAMILY_ID,
-      childId: CHILD_ID,
-      caregiverId: "Dad",
-      evalToken: evaluation.evalToken,
-      expectedVersion: evaluation.expectedVersion,
-      idempotencyKey: makeIdempotencyKey("race-dad"),
-    };
-
-    try {
-      const [resA, resB] = await Promise.allSettled([commitDose(reqA), commitDose(reqB)]);
-
-      const formatOutcome = (
-        label: "Phone A" | "Phone B",
-        cg: string,
-        settled: PromiseSettledResult<{ doseId: string; newVersion: number }>
-      ): RacePhoneOutcome => {
-        if (settled.status === "fulfilled") {
-          return {
-            label,
-            caregiverId: cg,
-            statusCode: 201,
-            summary: `${label}: 201 COMMITTED`,
-            detail: `Dose ${settled.value.doseId} · Ledger v${settled.value.newVersion}`,
-          };
-        }
-        const err = settled.reason;
-        const code = err instanceof ApiCommitError ? err.code : "DUPLICATE_CAREGIVER_RACE";
-        const statusCode = err instanceof ApiCommitError && err.status === 403 ? 403 : 409;
-        return {
-          label,
-          caregiverId: cg,
-          statusCode,
-          summary: `${label}: ${statusCode} ${code} BLOCKED`,
-          detail: err instanceof Error ? err.message : "Concurrent caregiver race blocked",
-        };
-      };
-
-      const outA = formatOutcome("Phone A", "Mom", resA);
-      const outB = formatOutcome("Phone B", "Dad", resB);
-
-      // Present committed winner in Phone A slot and blocked loser in Phone B slot cleanly
-      const winnerFirst =
-        outA.statusCode === 201
-          ? { phoneA: outA, phoneB: outB }
-          : {
-              phoneA: { ...outB, label: "Phone A" as const, summary: outB.summary.replace("Phone B", "Phone A") },
-              phoneB: { ...outA, label: "Phone B" as const, summary: outA.summary.replace("Phone A", "Phone B") },
-            };
-
-      setRaceResult({
-        ...winnerFirst,
-        executedAt: new Date().toISOString(),
-      });
-      if (outA.statusCode === 201) setCommittedDoseId(resA.status === "fulfilled" ? resA.value.doseId : null);
-      if (outB.statusCode === 201) setCommittedDoseId(resB.status === "fulfilled" ? resB.value.doseId : null);
-
-      const updatedLedger = await getChildLedger(FAMILY_ID, CHILD_ID);
-      setLedger(updatedLedger);
-    } finally {
-      setRaceRunning(false);
-    }
-  };
-
-  const hudProof: AwsProof = evaluation?.awsProof ?? {
-    region: health?.region ?? "ap-south-1",
-    xrayTraceId: "Root=1-ready-awaiting-eval",
-    bedrockModelId: "apac.amazon.nova-lite-v1:0",
-    textractBlockCount: 0,
-    cedarLatencyMs: 0,
-    policySha256: health?.policySha256 ?? "pending",
-    symccVerified: health?.symccVerified ?? true,
-    killSwitchActive: health?.killSwitchActive ?? false,
-  };
+  const profileReady = ledger?.child?.profileSet !== false;
+  const canSubmit = Boolean(imageBase64) || Boolean(lastEvalInput.current);
 
   return (
-    <div className="min-h-screen bg-[#0B1120] text-slate-100 pb-12">
+    <div className="min-h-screen bg-[#0B1120] text-slate-100 pb-[calc(3rem+env(safe-area-inset-bottom))]">
       <DisclaimerBar
-        isLiveAws={IS_LIVE_AWS}
-        killSwitchActive={hudProof.killSwitchActive}
+        language={language}
+        onLanguageChange={handleLanguageChange}
+        onInvite={() => void handleShare()}
+        onSignOut={onSignOut}
+        signedInAs={AUTH_ENABLED ? currentEmail() : null}
+        checksPaused={health?.killSwitchActive ?? false}
       />
 
       <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-          <span>
-            {AUTH_ENABLED ? <>Signed in as {currentEmail()} · </> : <>Family <span className="font-mono text-slate-300">{FAMILY_ID}</span> · </>}
-            updates every {POLL_INTERVAL_MS / 1000}s
-            {onSignOut && (
-              <button type="button" onClick={onSignOut} className="ml-2 underline">
-                Sign out
-              </button>
-            )}
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleShare()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-500/10 px-3 py-1.5 font-semibold text-sky-200 hover:bg-sky-500/20"
-          >
-            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Share with your partner
-          </button>
-        </div>
+        {loadError && (
+          <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            Can't reach the server. Check your internet connection; we'll keep trying.
+          </p>
+        )}
         {shareMessage && (
-          <p role="status" className="break-all rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+          <p role="status" className="break-words rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300">
             {shareMessage}
           </p>
         )}
 
         <ChildLedgerBar ledger={ledger} onUpdateProfile={handleUpdateProfile} />
 
-        <ReminderPanel
-          ledger={ledger}
-          cabinetItems={cabinet?.items ?? []}
-          caregiverId={caregiverId}
-          onCreate={handleCreateReminder}
-          onGiven={handleReminderGiven}
-          onSkip={handleReminderSkip}
-          message={reminderMessage}
-          pushFamilyId={AUTH_ENABLED ? FAMILY_ID : undefined}
-        />
+        {profileReady && ledger && (
+          <>
+            <div id="check-section">
+              <ScanCheckForm
+                caregiverId={caregiverId}
+                onCaregiverChange={setCaregiverId}
+                imagePreview={imagePreview}
+                onImageSelected={(b64, preview) => {
+                  setImageBase64(b64);
+                  setImagePreview(preview);
+                  lastEvalInput.current = null;
+                }}
+                onClearImage={() => {
+                  setImageBase64(null);
+                  setImagePreview(null);
+                }}
+                proposedAmount={proposedAmount}
+                onProposedAmountChange={setProposedAmount}
+                proposedUnit={proposedUnit}
+                onProposedUnitChange={setProposedUnit}
+                loading={evaluating}
+                canSubmit={canSubmit}
+                onSubmitEvaluate={() => void runEvaluation({ reuseLastIdentification: true })}
+              />
+            </div>
 
-        <MedicineCabinetStrip
-          cabinet={cabinet}
-          onRemoveBottle={handleRemoveBottle}
-          onCheckFromCabinet={handleCheckFromCabinet}
-          onAddFromCatalog={handleAddFromCatalog}
-          onScanToCabinet={handleScanToCabinet}
-          onUpdateItem={handleUpdateCabinetItem}
-        />
+            {commitError && !evaluation && (
+              <p role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+                {commitError}
+              </p>
+            )}
 
-        <ScanCheckForm
-          caregiverId={caregiverId}
-          onCaregiverChange={setCaregiverId}
-          language={language}
-          onLanguageChange={handleLanguageChange}
-          selectedScenario={selectedScenario}
-          onSelectScenario={handleSelectScenario}
-          imagePreview={imagePreview}
-          onImageSelected={(b64, preview) => {
-            setImageBase64(b64);
-            setImagePreview(preview);
-            setSelectedScenario(null);
-            lastEvalInput.current = null;
-          }}
-          onClearImage={() => {
-            setImageBase64(null);
-            setImagePreview(null);
-          }}
-          proposedAmount={proposedAmount}
-          onProposedAmountChange={setProposedAmount}
-          proposedUnit={proposedUnit}
-          onProposedUnitChange={setProposedUnit}
-          loading={evaluating}
-          onSubmitEvaluate={() => void runEvaluation({ reuseLastIdentification: true })}
-        />
+            {evaluation && (
+              <VerdictCard
+                evaluation={evaluation}
+                committing={committing}
+                committedDoseId={committedDoseId}
+                commitError={commitError}
+                onConfirmAndLog={handleConfirmAndLog}
+                onAddToCabinet={handleAddOfferToCabinet}
+                addedToCabinet={addedToCabinet}
+                childName={ledger.child.name}
+              />
+            )}
 
-        {evaluation && (
-          <VerdictCard
-            evaluation={evaluation}
-            committing={committing}
-            committedDoseId={committedDoseId}
-            commitError={commitError}
-            raceResult={raceResult}
-            raceRunning={raceRunning}
-            onConfirmAndLog={handleConfirmAndLog}
-            onSimulateRace={handleSimulateRace}
-            onAddToCabinet={handleAddOfferToCabinet}
-            addedToCabinet={addedToCabinet}
-          />
+            {evaluation && evaluation.extraction.identificationSource === "unidentified" && (
+              <IdentifyPicker
+                key={evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}
+                candidates={evaluation.identificationCandidates ?? []}
+                onConfirm={handlePickIdentified}
+                busy={evaluating}
+              />
+            )}
+
+            <MedicineCabinetStrip
+              cabinet={cabinet}
+              onRemoveBottle={handleRemoveBottle}
+              onCheckFromCabinet={handleCheckFromCabinet}
+              onAddFromCatalog={handleAddFromCatalog}
+              onScanToCabinet={handleScanToCabinet}
+              onUpdateItem={handleUpdateCabinetItem}
+            />
+
+            <ReminderPanel
+              ledger={ledger}
+              cabinetItems={cabinet?.items ?? []}
+              caregiverId={caregiverId}
+              onCreate={handleCreateReminder}
+              onGiven={handleReminderGiven}
+              onSkip={handleReminderSkip}
+              message={reminderMessage}
+              pushFamilyId={AUTH_ENABLED ? FAMILY_ID : undefined}
+            />
+          </>
         )}
-
-        {evaluation && evaluation.extraction.identificationSource === "unidentified" && (
-          <IdentifyPicker
-            key={evaluation.awsProof.xrayTraceId}
-            candidates={evaluation.identificationCandidates ?? []}
-            onConfirm={handlePickIdentified}
-            busy={evaluating}
-          />
-        )}
-
-        <AwsProofHud awsProof={hudProof} isLiveAws={IS_LIVE_AWS} />
       </main>
     </div>
   );

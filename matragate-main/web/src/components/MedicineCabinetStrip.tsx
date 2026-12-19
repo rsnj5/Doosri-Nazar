@@ -1,15 +1,8 @@
-import { AlertTriangle, Camera, ListPlus, PackagePlus, RefreshCw, ShieldCheck, Trash2, Zap } from "lucide-react";
+import { AlertTriangle, Camera, ListPlus, RefreshCw, ShieldCheck, Trash2, Zap } from "lucide-react";
 import { useState, type ChangeEvent } from "react";
-import type { CabinetItem, CabinetResponse, CabinetStockEdit, DemoScenarioId } from "../types";
+import { prettyIngredient } from "../friendly";
+import type { CabinetItem, CabinetResponse, CabinetStockEdit } from "../types";
 import { CatalogSearch } from "./IdentifyPicker";
-
-/** Labels the offline demo can "scan" into the cabinet (each is a verified label). */
-const DEMO_LABELS: { id: DemoScenarioId; title: string }[] = [
-  { id: "drops_mixup_5ml", title: "Calpol drops label" },
-  { id: "safe_syrup_5ml", title: "Calpol 120 syrup label" },
-  { id: "cpm_pe_stacking_under4", title: "Sinarest syrup label" },
-  { id: "cut_blister_dolo650", title: "Cut Dolo strip" },
-];
 
 interface MedicineCabinetStripProps {
   cabinet: CabinetResponse | null;
@@ -17,14 +10,18 @@ interface MedicineCabinetStripProps {
   onCheckFromCabinet: (item: CabinetItem) => void;
   onAddFromCatalog: (productId: string) => Promise<void>;
   /** Returns a message to show (success or why it was refused). */
-  onScanToCabinet: (input: { demoScenarioId?: DemoScenarioId; imageBase64?: string }) => Promise<string>;
+  onScanToCabinet: (input: { imageBase64: string }) => Promise<string>;
   onUpdateItem: (productId: string, changes: CabinetStockEdit) => Promise<void>;
 }
 
 function strengthText(item: CabinetItem): string {
   return item.ingredients
-    .map((i) => (i.mgPerMl !== undefined ? `${i.name} ${i.mgPerMl} mg/mL` : `${i.name} ${i.mgPerTablet ?? 0} mg/tab`))
-    .join(" · ");
+    .map((i) =>
+      i.mgPerMl !== undefined
+        ? `${prettyIngredient(i.name)} ${+(i.mgPerMl * 5).toFixed(2)} mg per 5 ml`
+        : `${prettyIngredient(i.name)} ${i.mgPerTablet ?? 0} mg per tablet`
+    )
+    .join(" + ");
 }
 
 function StockLine({
@@ -38,7 +35,7 @@ function StockLine({
   const [expiry, setExpiry] = useState(item.expiry ?? "");
   const [remaining, setRemaining] = useState(item.quantityRemaining !== undefined ? String(item.quantityRemaining) : "");
   const unit = item.quantityUnit ?? (item.formulation === "tablet" ? "tablet" : "ml");
-  const unitLabel = unit === "tablet" ? "tablets" : "mL";
+  const unitLabel = unit === "tablet" ? "tablets" : "ml";
 
   if (editing) {
     return (
@@ -63,7 +60,7 @@ function StockLine({
           />
         </label>
         <label className="flex flex-col text-slate-400">
-          Left ({unitLabel})
+          Amount left ({unitLabel})
           <input
             type="number"
             min={0}
@@ -85,10 +82,13 @@ function StockLine({
 
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400">
-      <span>Exp {item.expiry ?? "not set"}</span>
-      <span>
-        · {item.quantityRemaining !== undefined ? `${item.quantityRemaining} ${unitLabel} left` : "stock not set"}
-      </span>
+      {item.expiry && <span>Expires {item.expiry}</span>}
+      {item.quantityRemaining !== undefined && (
+        <span>
+          {item.expiry ? "· " : ""}
+          {item.quantityRemaining} {unitLabel} left
+        </span>
+      )}
       {item.packSize !== undefined && (
         <button
           type="button"
@@ -97,11 +97,11 @@ function StockLine({
           aria-label={`Restocked ${item.displayName}`}
         >
           <RefreshCw className="h-3 w-3" aria-hidden="true" />
-          Restocked
+          Bought new
         </button>
       )}
       <button type="button" onClick={() => setEditing(true)} className="text-slate-300 underline underline-offset-2">
-        Edit
+        {item.expiry || item.quantityRemaining !== undefined ? "Edit" : "Add expiry and amount"}
       </button>
     </div>
   );
@@ -121,7 +121,7 @@ export function MedicineCabinetStrip({
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
 
-  const runScan = async (input: { demoScenarioId?: DemoScenarioId; imageBase64?: string }) => {
+  const runScan = async (input: { imageBase64: string }) => {
     setScanning(true);
     try {
       setScanMessage(await onScanToCabinet(input));
@@ -144,23 +144,21 @@ export function MedicineCabinetStrip({
 
   return (
     <section
-      aria-label="Shared Home Medicine Cabinet"
+      aria-label="Medicines at home"
       className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">Shared Home Medicine Cabinet</h2>
-          <p className="text-xs text-slate-400">
-            Shared with your partner — expiry, stock and cross-bottle hazards before 2 AM dosing
-          </p>
+          <h2 className="text-sm font-semibold text-slate-100">Medicines at home</h2>
+          <p className="text-xs text-slate-400">Shared with your partner. We warn you about mix-ups and expiry.</p>
         </div>
         <span className="rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-          {items.length} on shelf
+          {items.length}
         </span>
       </div>
 
       {hazards.length > 0 && (
-        <div className="mb-3 space-y-2" role="region" aria-label="Proactive Shelf Hazard Banner">
+        <div className="mb-3 space-y-2" role="region" aria-label="Warnings about medicines at home">
           {hazards.map((hazard) => (
             <div
               key={hazard.code}
@@ -170,12 +168,10 @@ export function MedicineCabinetStrip({
                   : "border-amber-500/40 bg-amber-500/10 text-amber-200"
               }`}
             >
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="font-mono tracking-tight">{hazard.code}</span>
-                <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px]">{hazard.severity}</span>
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="leading-relaxed">{hazard.message}</p>
               </div>
-              <p className="mt-1 text-slate-200/90 leading-relaxed">{hazard.message}</p>
             </div>
           ))}
         </div>
@@ -191,19 +187,19 @@ export function MedicineCabinetStrip({
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-xs font-semibold text-slate-100 leading-snug">{item.displayName}</h3>
-                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-300">
-                    {item.formulation}
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                    {item.formulation === "tablet" ? "Tablet" : item.formulation === "drops" ? "Drops" : "Syrup"}
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">{strengthText(item)}</p>
                 {item.source === "label" ? (
                   <span className="mt-1 inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                     <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    Verified from label
+                    Read from label
                   </span>
                 ) : (
                   <span className="mt-1 inline-block rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
-                    Added manually, not verified from label
+                    Picked from list — check the strength on the bottle
                   </span>
                 )}
                 <StockLine item={item} onUpdateItem={onUpdateItem} />
@@ -215,7 +211,7 @@ export function MedicineCabinetStrip({
                   className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-emerald-600/90 border border-slate-700 hover:border-emerald-500 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors"
                 >
                   <Zap className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                  Check Dose From Cabinet
+                  Check a dose
                 </button>
                 <button
                   type="button"
@@ -231,7 +227,7 @@ export function MedicineCabinetStrip({
         </div>
       ) : (
         <p className="rounded-xl border border-dashed border-slate-800 p-3 text-center text-xs text-slate-500">
-          Home shelf is empty. Scan your medicines below to enable shelf hazard detection.
+          No medicines saved yet. Add the ones you keep at home so we can warn you about mix-ups.
         </p>
       )}
 
@@ -245,7 +241,7 @@ export function MedicineCabinetStrip({
           className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20"
         >
           <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-          Scan my cabinet
+          Scan a medicine
         </button>
         <button
           type="button"
@@ -256,32 +252,21 @@ export function MedicineCabinetStrip({
           className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500"
         >
           <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
-          Pick from list (manual)
+          Choose from list
         </button>
       </div>
 
       {mode === "scan" && (
-        <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs" aria-label="Scan my cabinet">
+        <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs" aria-label="Scan a medicine">
           <p className="text-slate-400">
-            Photograph each bottle or strip label. Only labels whose salt and mg are verified are added as "Verified from label".
+            Photograph the part of the label that says what each ml or tablet contains.
           </p>
           <div className="flex flex-wrap gap-1.5">
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-medium text-slate-100 hover:border-sky-500/50">
-              <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-              Upload label photo
-              <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={handleFile} />
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-slate-100 hover:border-sky-500/50">
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+              {scanning ? "Reading the label..." : "Take photo"}
+              <input type="file" accept="image/*" capture="environment" className="sr-only" disabled={scanning} onChange={handleFile} />
             </label>
-            {DEMO_LABELS.map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                disabled={scanning}
-                onClick={() => void runScan({ demoScenarioId: d.id })}
-                className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] text-slate-200 hover:border-sky-500/50 disabled:opacity-60"
-              >
-                Demo: {d.title}
-              </button>
-            ))}
           </div>
           {scanMessage && (
             <p role="status" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-200">
@@ -294,11 +279,10 @@ export function MedicineCabinetStrip({
       {mode === "manual" && (
         <div className="mt-2 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
           <p className="text-amber-200/90">
-            Items picked from the list are marked "Added manually, not verified from label". Check the strength against
-            the bottle before relying on it.
+            Make sure the name and strength match what is printed on your bottle or strip.
           </p>
           <CatalogSearch
-            label="Search medicines to add"
+            label="Search medicines"
             placeholder="e.g. calpol 120, ibugesic"
             onPick={async (p) => {
               await onAddFromCatalog(p.productId);
