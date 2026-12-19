@@ -25,7 +25,9 @@
 
 ### REQ-03 — Minimum Inter-Dose Interval Enforcement
 - **REQ-03.1:** WHEN `context.has_prior_pcm_dose == true` AND `context.hours_since_last_pcm_x10 < 40` (< 4.0 hours since the last paracetamol-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
-- **Verification:** Rust `cedar-policy-symcc` Theorem `T3_min_interval_never_violated` + `pytest` interval boundary tests (`39` denied, `40` allowed).
+- **REQ-03.2:** WHEN `context.has_prior_ibu_dose == true` AND `context.ibu_single_mg_per_kg_x100 > 0` AND `context.hours_since_last_ibu_x10 < 60` (< 6.0 hours since the last ibuprofen-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
+- **REQ-03.3:** THE PK engine SHALL convert each dose to mg/kg as the larger of the weight-based value and the value implied by the adult maximum (paracetamol 1000 mg/dose and 4000 mg/day; ibuprofen 400 mg/dose and 1200 mg/day), so a heavy child is never allowed more than the adult maximum.
+- **Verification:** Rust `cedar-policy-symcc` Theorems `T3_min_interval_never_violated`, `T3b_ibuprofen_min_interval_never_violated` + `pytest` interval boundary tests (`39` denied, `40` allowed; ibuprofen `59` denied, `60` allowed) + PK adult-cap tests.
 
 ### REQ-04 — Pediatric Regulatory Age Restrictions (Indian FDC & Infant Safety)
 - **REQ-04.1:** WHEN `context.contains_cpm_pe_fdc == true` AND `context.child_age_months < 48` (child under 4 years), THE SYSTEM SHALL return `DENY` with reason code `UNDER_4_RESTRICTED_FDC` and matched Cedar policy `forbid_under_4_cpm_pe_fdc`, citing MoHFW/CDSCO S.O. 4595(E) (Aug 2026) label restriction.
@@ -102,8 +104,19 @@
   - `CONCENTRATION_MIXUP_RISK` if the cabinet simultaneously contains paracetamol drops and paracetamol syrup;
   - `HIDDEN_PARACETAMOL_STACKING_RISK` if 2 or more distinct products on the shelf contain paracetamol;
   - `UNDER_4_RESTRICTED_ITEM_ON_SHELF` if any cabinet product carries `containsCpmPeFdc == true` (MoHFW S.O. 4595(E)).
+  - `EXPIRED_ON_SHELF` (HIGH) / `EXPIRING_SOON` (MEDIUM, 30 days) from the printed `YYYY-MM` expiry;
+  - `LOW_STOCK` (MEDIUM) when `quantityRemaining` falls to the item's threshold (default 20 mL or 4 tablets, capped at a quarter of the pack).
 - **REQ-13.3:** THE PWA SHALL render the shared Home Medicine Cabinet with proactive hazard warnings and allow 1-tap selection of a saved bottle for 2 AM dose evaluation.
+- **REQ-13.4:** A cabinet item SHALL carry `source = "label"` only when added through a server-signed `cabinetToken` from a verified label scan (or `POST /cabinet/scan`); every other add SHALL be stored as `source = "manual"` and shown as "Added manually, not verified from label".
+- **REQ-13.5:** WHEN a dose is committed for a cabinet item, THE SYSTEM SHALL lower that item's `quantityRemaining` (never below 0).
+- **REQ-13.6:** THE SYSTEM SHALL support next-dose reminders shared by both caregivers: due within 48 h, refused (`TOO_EARLY`) before the minimum gap, resolved once (`409 ALREADY_RESOLVED` for the second caregiver), and "given" only with the `doseId` of a dose that passed the check and was logged.
+- **REQ-13.7:** WHEN the label cannot be verified, THE SYSTEM SHALL offer identification candidates (family cabinet first, then a spelling-tolerant catalog search whose typed numbers must match exactly). A dose SHALL be evaluated only after the caregiver confirms the composition, and each verdict SHALL state how the medicine was identified ("Verified from label", "Matched to your cabinet", "Confirmed by you"). See ADR-0006.
 - **Verification:** `pytest services/ledger` cabinet persistence tests + `pytest services/agent` cabinet hazard API tests + PWA render build.
+
+### REQ-14 — No Pass Without a Dose Rule
+- **REQ-14.1:** WHEN a proposed dose contains any ingredient with a non-zero amount that has no dose rule in the PK engine (anything other than paracetamol and ibuprofen, e.g. mefenamic acid, cetirizine, chlorpheniramine, phenylephrine), THE PK engine SHALL set `context.has_unchecked_ingredient = true` and list it in `pkSummary.uncheckedIngredients`.
+- **REQ-14.2:** WHEN `context.has_unchecked_ingredient == true`, THE SYSTEM SHALL return `DENY` with reason code `NO_DOSE_RULE` and matched Cedar policy `forbid_unchecked_ingredient`, and the PWA SHALL show "Not checked — ask a pharmacist", never a pass.
+- **Verification:** Rust `cedar-policy-symcc` Theorem `T11_unchecked_ingredient_never_permitted` + `pytest` (Meftal-P, cetirizine, CPM+PE at 60 months) + `web/` test.
 
 ---
 
@@ -123,4 +136,5 @@
 | `REQ-10` | `matragate.cedarschema` (`ApproveDose`, `CommitDose`) | `services/agent/tests/test_authz.py` | P3 |
 | `REQ-11` | `openapi.yaml` (`AwsProof`, `EvaluateResponse`) | `web/` tests + API contract test | P3 |
 | `REQ-12` | `infra/lib/matragate-stack.ts` | `infra/test/matragate-stack.test.ts` (`cdk-nag`) | P1 |
-| `REQ-13` | `openapi.yaml` (`/v1/families/{familyId}/cabinet`) | `services/ledger` + `services/agent` + `web/` | P1, P3 |
+| `REQ-13` | `openapi.yaml` (`/v1/families/{familyId}/cabinet`, `/cabinet/scan`, `/reminders`, `/v1/catalog`) | `services/ledger` + `services/agent/tests/test_cabinet_reminders_identification.py` + `web/` | P1, P3 |
+| `REQ-14` | `forbid_unchecked_ingredient` | `symcc::T11` + `pytest` | P2 |

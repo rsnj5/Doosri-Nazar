@@ -306,6 +306,10 @@ def compute_cabinet_hazards(
             threshold = item.get("lowStockThreshold")
             if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
                 threshold = DEFAULT_LOW_STOCK.get(unit, 0.0)
+                pack = item.get("packSize")
+                if isinstance(pack, (int, float)) and not isinstance(pack, bool) and pack > 0:
+                    # A full 15 mL drops bottle is not "low": cap the default at a quarter of the pack.
+                    threshold = min(threshold, float(pack) * 0.25)
             if remaining <= threshold:
                 low_stock.append((product_id, str(item.get("displayName") or product_id)))
 

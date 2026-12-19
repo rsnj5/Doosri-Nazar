@@ -29,6 +29,13 @@ def build_explanation_text(
     pcm_24h_cap = pk_summary.get("pcm24hCapMgPerKg", 60.0)
     age_months = pk_summary.get("childAgeMonths", 0)
     weight_kg = pk_summary.get("childWeightKg", 0.0)
+    unchecked = ", ".join(str(n).replace("_", " ") for n in pk_summary.get("uncheckedIngredients") or [])
+    # When the medicine is ibuprofen, speak ibuprofen numbers and limits instead of paracetamol's.
+    if float(pk_summary.get("ibuSingleMgPerKg", 0.0) or 0.0) > 0 and float(pcm_single or 0.0) <= 0:
+        pcm_single = pk_summary.get("ibuSingleMgPerKg", 0.0)
+        pcm_24h = pk_summary.get("ibu24hProjectedMgPerKg", 0.0)
+        pcm_cap = pk_summary.get("ibuSingleCapMgPerKg", 10.0)
+        pcm_24h_cap = pk_summary.get("ibu24hCapMgPerKg", 30.0)
 
     if lang == "hi":
         disclaimer = "यह केवल सुरक्षा जांच है, चिकित्सा सलाह नहीं। कृपया डॉक्टर या फार्मासिस्ट से पुष्टि करें।"
@@ -47,6 +54,10 @@ def build_explanation_text(
             reasons_hi.append(
                 f"{brand} का लेबल या कटी हुई पट्टी से नमक और mg की मात्रा स्पष्ट रूप से सत्यापित नहीं हो सकी (अनुमान नहीं लगाया जाएगा)।"
             )
+        if "NO_DOSE_RULE" in reason_codes:
+            reasons_hi.append(
+                f"जांच नहीं हुई — फार्मासिस्ट से पूछें: इस ऐप में {unchecked} के लिए खुराक नियम नहीं है, इसलिए कोई मात्रा सुरक्षित नहीं बताई जा सकती।"
+            )
         if "UNDER_4_RESTRICTED_FDC" in reason_codes:
             reasons_hi.append(
                 f"MoHFW S.O. 4595(E) के अनुसार 4 वर्ष से कम ({age_months} माह) के बच्चों में क्लोरफेनिरामिन और फिनाइलफ्रिन मिश्रण प्रतिबंधित है।"
@@ -62,7 +73,7 @@ def build_explanation_text(
                 f"24 घंटे का कुल पैरासिटामोल स्तर {pcm_24h:g} mg/kg तक पहुंच रहा है जो {pcm_24h_cap:g} mg/kg की दैनिक सीमा से अधिक है।"
             )
         if "MIN_INTERVAL_VIOLATED" in reason_codes:
-            reasons_hi.append("पिछली पैरासिटामोल खुराक के बाद न्यूनतम 4 घंटे का अंतर पूरा नहीं हुआ है।")
+            reasons_hi.append("पिछली खुराक के बाद न्यूनतम अंतर (पैरासिटामोल 4 घंटे, इबुप्रोफेन 6 घंटे) पूरा नहीं हुआ है।")
         if "UNSAFE_TABLET_SPLIT" in reason_codes:
             reasons_hi.append("बच्चों के लिए वयस्क या नॉन-स्प्लिटेबल गोली को आधा तोड़ना असुरक्षित है।")
         if "DUPLICATE_CAREGIVER_WINDOW" in reason_codes:
@@ -87,6 +98,10 @@ def build_explanation_text(
         reasons_en.append(
             f"Label integrity check failed for {brand}: active salt and numeric strength could not be verified on the label/cut strip."
         )
+    if "NO_DOSE_RULE" in reason_codes:
+        reasons_en.append(
+            f"Not checked — ask a pharmacist: MatraGate has no dose rule for {unchecked}, so it cannot say any amount is safe."
+        )
     if "UNDER_4_RESTRICTED_FDC" in reason_codes:
         reasons_en.append(
             f"Blocked under MoHFW S.O. 4595(E): chlorpheniramine + phenylephrine FDC is restricted in children under 4 years (child is {age_months} months)."
@@ -102,7 +117,9 @@ def build_explanation_text(
             f"Projected 24h paracetamol total is {pcm_24h:g} mg/kg, exceeding the {pcm_24h_cap:g} mg/kg/day ceiling."
         )
     if "MIN_INTERVAL_VIOLATED" in reason_codes:
-        reasons_en.append("Minimum 4.0-hour interval since the last paracetamol dose has not elapsed.")
+        reasons_en.append(
+            "The minimum gap since the last dose has not passed (paracetamol 4 hours, ibuprofen 6 hours)."
+        )
     if "UNSAFE_TABLET_SPLIT" in reason_codes:
         reasons_en.append("Splitting an adult or non-splittable tablet for a young child is unsafe.")
     if "DUPLICATE_CAREGIVER_WINDOW" in reason_codes:

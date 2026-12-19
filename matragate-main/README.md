@@ -23,9 +23,26 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
 | **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
 | **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
-| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **11 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
+| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **13 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
 | **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
 | **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
+
+### Dose limits the engine enforces
+
+| Medicine | Single dose | 24 h total | Minimum gap | Other |
+| --- | --- | --- | --- | --- |
+| Paracetamol | 15 mg/kg, never above 1000 mg | 60 mg/kg, never above 4000 mg | 4 h | — |
+| Ibuprofen | 10 mg/kg, never above 400 mg | 30 mg/kg, never above 1200 mg | 6 h | Blocked under 6 months |
+| Anything else (mefenamic acid, cetirizine, CPM, PE, …) | — | — | — | **Not checked — ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
+
+These are the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). The limits are encoded as written; the app itself has not been clinically validated.
+
+### Family sharing, cabinet and reminders
+
+- **One family, two phones:** open the app, tap **Share with your partner**, and send the link (`?family=…`). Both phones refresh every 5 seconds and on focus. Until real sign-in is added, anyone with the link can see and log doses for that family.
+- **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
+- **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it.
+- **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
 
 > **Honest Proof Boundary:** `cedar-policy-symcc` formally proves that the Cedar policy logic *always* returns `DENY` whenever computed inputs exceed safety invariants. Formal policy proofs cannot verify physical camera focus or lighting—which is why dual-OCR corroboration fails closed whenever label evidence is incomplete.
 
@@ -38,7 +55,7 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
 | **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
 | **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
-| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-13`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 5 ADRs |
+| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-14`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 6 ADRs |
 
 ---
 

@@ -1,7 +1,12 @@
 import { localSimulator } from "./simulator";
 import type {
-  CabinetItemInput,
+  CabinetAddRequest,
   CabinetResponse,
+  CabinetStockEdit,
+  CatalogProduct,
+  IdentificationCandidate,
+  Reminder,
+  ReminderInput,
   ChildProfile,
   ChildProfileInput,
   CommitDoseRequest,
@@ -21,13 +26,31 @@ export class ApiCommitError extends Error {
   status: number;
   code: string;
   currentVersion?: number;
+  details: Record<string, unknown>;
 
-  constructor(status: number, code: string, message: string, currentVersion?: number) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    currentVersion?: number,
+    details: Record<string, unknown> = {}
+  ) {
     super(message);
     this.status = status;
     this.code = code;
     this.currentVersion = currentVersion;
+    this.details = details;
   }
+}
+
+/** Unwraps a simulator result into the same success/throw shape as the live API. */
+function unwrapSim<T>(
+  res: { ok: true; data: T } | { ok: false; status: number; error: { code: string; message: string } & Record<string, unknown> }
+): T {
+  if (!res.ok) {
+    throw new ApiCommitError(res.status, res.error.code, res.error.message, undefined, res.error);
+  }
+  return res.data;
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -45,7 +68,8 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
       resp.status,
       data.code ?? "API_ERROR",
       data.message ?? `HTTP ${resp.status}`,
-      data.currentVersion
+      data.currentVersion,
+      data
     );
   }
   return data as T;
@@ -85,9 +109,9 @@ export async function getCabinet(familyId: string): Promise<CabinetResponse> {
 
 export async function addCabinetItem(
   familyId: string,
-  input: CabinetItemInput
+  input: CabinetAddRequest
 ): Promise<CabinetResponse> {
-  if (!IS_LIVE_AWS) return localSimulator.addCabinetItem(familyId, input);
+  if (!IS_LIVE_AWS) return unwrapSim(await localSimulator.addCabinetItem(familyId, input));
   return fetchJson<CabinetResponse>(`/v1/families/${encodeURIComponent(familyId)}/cabinet`, {
     method: "POST",
     body: JSON.stringify(input),
@@ -106,7 +130,7 @@ export async function removeCabinetItem(
 }
 
 export async function evaluateDose(req: EvaluateRequest): Promise<EvaluateResponse> {
-  if (!IS_LIVE_AWS) return localSimulator.evaluateDose(req);
+  if (!IS_LIVE_AWS) return unwrapSim(await localSimulator.evaluateDose(req));
   return fetchJson<EvaluateResponse>("/v1/evaluate", {
     method: "POST",
     body: JSON.stringify(req),
@@ -131,4 +155,71 @@ export async function commitDose(req: CommitDoseRequest): Promise<CommitDoseResp
     method: "POST",
     body: JSON.stringify(req),
   });
+}
+
+export async function updateCabinetItem(
+  familyId: string,
+  productId: string,
+  changes: CabinetStockEdit
+): Promise<CabinetResponse> {
+  if (!IS_LIVE_AWS) return unwrapSim(await localSimulator.updateCabinetItem(familyId, productId, changes));
+  return fetchJson<CabinetResponse>(
+    `/v1/families/${encodeURIComponent(familyId)}/cabinet/${encodeURIComponent(productId)}`,
+    { method: "PATCH", body: JSON.stringify(changes) }
+  );
+}
+
+/** "Scan my cabinet": verify a label with no dose and add it. Throws 422 with candidates if unverified. */
+export async function scanToCabinet(
+  familyId: string,
+  input: { imageBase64?: string; demoScenarioId?: string; addedBy: string }
+): Promise<CabinetResponse> {
+  if (!IS_LIVE_AWS) return unwrapSim(await localSimulator.scanToCabinet(familyId, input));
+  return fetchJson<CabinetResponse>(`/v1/families/${encodeURIComponent(familyId)}/cabinet/scan`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function candidatesFromError(err: unknown): IdentificationCandidate[] {
+  if (err instanceof ApiCommitError && Array.isArray(err.details.candidates)) {
+    return err.details.candidates as IdentificationCandidate[];
+  }
+  return [];
+}
+
+export async function searchCatalog(query: string): Promise<CatalogProduct[]> {
+  if (!IS_LIVE_AWS) return localSimulator.searchCatalog(query);
+  const q = query.trim();
+  const res = await fetchJson<{ products: CatalogProduct[] }>(
+    q ? `/v1/catalog?q=${encodeURIComponent(q)}` : "/v1/catalog"
+  );
+  return res.products;
+}
+
+export async function createReminder(
+  familyId: string,
+  childId: string,
+  input: ReminderInput
+): Promise<Reminder> {
+  if (!IS_LIVE_AWS) return unwrapSim(await localSimulator.createReminder(familyId, childId, input));
+  return fetchJson<Reminder>(
+    `/v1/families/${encodeURIComponent(familyId)}/children/${encodeURIComponent(childId)}/reminders`,
+    { method: "POST", body: JSON.stringify(input) }
+  );
+}
+
+export async function resolveReminder(
+  familyId: string,
+  childId: string,
+  reminderId: string,
+  input: { status: "given" | "skipped"; caregiverId: string; doseId?: string }
+): Promise<Reminder> {
+  if (!IS_LIVE_AWS) {
+    return unwrapSim(await localSimulator.resolveReminder(familyId, childId, reminderId, input));
+  }
+  return fetchJson<Reminder>(
+    `/v1/families/${encodeURIComponent(familyId)}/children/${encodeURIComponent(childId)}/reminders/${encodeURIComponent(reminderId)}/resolve`,
+    { method: "POST", body: JSON.stringify(input) }
+  );
 }

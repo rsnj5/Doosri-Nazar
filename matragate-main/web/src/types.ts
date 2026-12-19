@@ -18,12 +18,20 @@ export type ReasonCode =
   | "UNVERIFIABLE_LABEL"
   | "UNSAFE_TABLET_SPLIT"
   | "KILL_SWITCH_ACTIVE"
-  | "DUPLICATE_CAREGIVER_WINDOW";
+  | "DUPLICATE_CAREGIVER_WINDOW"
+  | "NO_DOSE_RULE";
 
 export type HazardCode =
   | "CONCENTRATION_MIXUP_RISK"
   | "HIDDEN_PARACETAMOL_STACKING_RISK"
-  | "UNDER_4_RESTRICTED_ITEM_ON_SHELF";
+  | "UNDER_4_RESTRICTED_ITEM_ON_SHELF"
+  | "EXPIRED_ON_SHELF"
+  | "EXPIRING_SOON"
+  | "LOW_STOCK";
+
+export type IdentificationSource = "label" | "cabinet" | "parent_confirmed" | "unidentified";
+export type CabinetSource = "label" | "manual";
+export type Formulation = "drops" | "syrup" | "suspension" | "tablet";
 
 export interface HealthResponse {
   status: "ok" | "degraded";
@@ -56,6 +64,34 @@ export interface DoseRecord {
   proposedUnit: ProposedUnit;
   caregiverId: string;
   ingredientsMg: Record<string, number>;
+  cabinetProductId?: string;
+}
+
+export interface Reminder {
+  reminderId: string;
+  dueAt: string;
+  dueEpochSec: number;
+  displayName: string;
+  proposedAmount: number;
+  proposedUnit: ProposedUnit;
+  createdBy: string;
+  createdAt: string;
+  status: "pending" | "given" | "skipped";
+  cabinetProductId?: string;
+  note?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  doseId?: string;
+}
+
+export interface ReminderInput {
+  dueAt: string;
+  proposedAmount: number;
+  proposedUnit: ProposedUnit;
+  createdBy: string;
+  cabinetProductId?: string;
+  displayName?: string;
+  note?: string;
 }
 
 export interface LedgerResponse {
@@ -64,6 +100,8 @@ export interface LedgerResponse {
   rolling24hMg: Record<string, number>;
   rolling24hMgPerKg: Record<string, number>;
   doses: DoseRecord[];
+  reminders: Reminder[];
+  nextEligibleAt: Record<string, string | null>;
 }
 
 export interface EvaluateRequest {
@@ -72,6 +110,8 @@ export interface EvaluateRequest {
   caregiverId: string;
   imageBase64?: string;
   demoScenarioId?: DemoScenarioId;
+  cabinetProductId?: string;
+  confirmedProductId?: string;
   proposedAmount: number;
   proposedUnit: ProposedUnit;
   language: LanguageCode;
@@ -92,6 +132,9 @@ export interface ExtractionResult {
   labelVerified: boolean;
   textractTokensMatched: string[];
   ingredients: ExtractedIngredient[];
+  identificationSource: IdentificationSource;
+  identificationLabel: string;
+  cabinetItemSource?: CabinetSource;
 }
 
 export interface DoseCheckContext {
@@ -105,6 +148,9 @@ export interface DoseCheckContext {
   ibu_24h_projected_mg_per_kg_x100: number;
   has_prior_pcm_dose: boolean;
   hours_since_last_pcm_x10: number;
+  has_prior_ibu_dose: boolean;
+  hours_since_last_ibu_x10: number;
+  has_unchecked_ingredient: boolean;
   contains_cpm_pe_fdc: boolean;
   is_split_tablet: boolean;
   is_non_splittable: boolean;
@@ -119,6 +165,12 @@ export interface PkSummary {
   pcmSingleCapMgPerKg: number;
   pcm24hCapMgPerKg: number;
   hoursSinceLastPcm: number | null;
+  ibuSingleMgPerKg: number;
+  ibu24hProjectedMgPerKg: number;
+  ibuSingleCapMgPerKg: number;
+  ibu24hCapMgPerKg: number;
+  hoursSinceLastIbu: number | null;
+  uncheckedIngredients: string[];
   cedarContext: DoseCheckContext;
 }
 
@@ -144,8 +196,33 @@ export interface EvaluateResponse {
   audioBase64: string | null;
   evalToken: string | null;
   expectedVersion: number;
+  identificationCandidates: IdentificationCandidate[];
+  cabinetOffer: CabinetOffer | null;
   disclaimer: string;
   awsProof: AwsProof;
+}
+
+export interface IdentificationCandidate {
+  productId: string;
+  displayName: string;
+  formulation: Formulation;
+  composition: string;
+  source: "cabinet" | "catalog";
+}
+
+export interface CatalogProduct {
+  productId: string;
+  displayName: string;
+  formulation: Formulation;
+  composition: string;
+  ingredients: CabinetIngredient[];
+  containsCpmPeFdc: boolean;
+  restrictedUnderMonths: number | null;
+}
+
+export interface CabinetOffer {
+  candidate: CabinetItemInput & { composition: string };
+  cabinetToken: string;
 }
 
 export interface CommitDoseRequest {
@@ -179,14 +256,37 @@ export interface CabinetIngredient {
 export interface CabinetItemInput {
   productId: string;
   displayName: string;
-  formulation: "drops" | "syrup" | "suspension" | "tablet";
+  formulation: Formulation;
   containsCpmPeFdc: boolean;
   restrictedUnderMonths: number | null;
   ingredients: CabinetIngredient[];
-  addedBy: string;
+  addedBy?: string;
+  source?: CabinetSource;
+  adultFormulation?: boolean;
+  splittable?: boolean;
+  expiry?: string;
+  packSize?: number;
+  quantityRemaining?: number;
+  quantityUnit?: ProposedUnit;
+  lowStockThreshold?: number;
 }
 
+export interface CabinetStockEdit {
+  expiry?: string;
+  quantityRemaining?: number;
+  packSize?: number;
+  lowStockThreshold?: number;
+}
+
+/** POST /cabinet: a signed verified scan, a catalog pick (manual), or a legacy full item. */
+export type CabinetAddRequest =
+  | ({ cabinetToken: string; addedBy: string } & CabinetStockEdit)
+  | ({ catalogProductId: string; addedBy: string } & CabinetStockEdit)
+  | (CabinetItemInput & { addedBy: string });
+
 export interface CabinetItem extends CabinetItemInput {
+  addedBy: string;
+  source: CabinetSource;
   addedAt: string;
 }
 
@@ -201,6 +301,7 @@ export interface CabinetResponse {
   familyId: string;
   items: CabinetItem[];
   hazards: CabinetHazard[];
+  addedItem?: CabinetItem;
 }
 
 export interface RacePhoneOutcome {
