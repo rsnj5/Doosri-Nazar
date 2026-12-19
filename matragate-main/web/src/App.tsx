@@ -579,6 +579,7 @@ function FamilyApp({
           onGiven={handleReminderGiven}
           onSkip={handleReminderSkip}
           message={reminderMessage}
+          pushFamilyId={AUTH_ENABLED ? FAMILY_ID : undefined}
         />
 
         <MedicineCabinetStrip

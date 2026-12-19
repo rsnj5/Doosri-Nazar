@@ -41,7 +41,7 @@ These are the usual pediatric weight-based limits in standard references (e.g. B
 
 - **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). The first parent taps **Create our family**; **Share with your partner** then makes a one-time invite link (`?invite=…`, valid 48 hours). The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
 - **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
-- **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it.
+- **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it. In the deployed app, tap **Turn on phone notifications** and both parents' phones get a notification when the reminder is due, even with the app closed (Web Push through EventBridge Scheduler, REQ-16). On iPhone, add the app to the Home Screen first. If a parent already marked the reminder, no notification is sent.
 - **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
 
 > **Honest Proof Boundary:** `cedar-policy-symcc` formally proves that the Cedar policy logic *always* returns `DENY` whenever computed inputs exceed safety invariants. Formal policy proofs cannot verify physical camera focus or lighting—which is why dual-OCR corroboration fails closed whenever label evidence is incomplete.
@@ -55,7 +55,7 @@ These are the usual pediatric weight-based limits in standard references (e.g. B
 | **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
 | **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
 | **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
-| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-15`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 6 ADRs |
+| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-16`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 7 ADRs |
 
 ---
 
@@ -74,10 +74,20 @@ Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
 (cd infra && npx cdk deploy)
 ```
 
-Then build the PWA against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` outputs from `cdk deploy`:
+For reminder notifications, generate a VAPID key pair once. Store the private key only in SSM (never in git), and pass a contact address for push services with `-c vapidSubject=mailto:<you>` on `cdk deploy`:
 
 ```bash
-cd web && VITE_API_BASE_URL=<HttpApiEndpoint> VITE_COGNITO_CLIENT_ID=<UserPoolClientId> VITE_COGNITO_REGION=ap-south-1 npm run build
+python3 scripts/generate_vapid_keys.py
+```
+
+```bash
+aws ssm put-parameter --region ap-south-1 --type SecureString --name /matragate/prod/vapid-private-key --value '<private key>'
+```
+
+Then build the PWA against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` outputs from `cdk deploy` and the public VAPID key:
+
+```bash
+cd web && VITE_API_BASE_URL=<HttpApiEndpoint> VITE_COGNITO_CLIENT_ID=<UserPoolClientId> VITE_COGNITO_REGION=ap-south-1 VITE_VAPID_PUBLIC_KEY=<public key> npm run build
 ```
 
 Without `VITE_API_BASE_URL` the PWA runs the offline simulator with no sign-in.

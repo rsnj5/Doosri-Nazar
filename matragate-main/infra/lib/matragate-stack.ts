@@ -15,6 +15,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
@@ -24,6 +25,7 @@ export class MatraGateStack extends cdk.Stack {
   public readonly pwaBucket: s3.Bucket;
   public readonly pwaDistribution: cloudfront.Distribution;
   public readonly apiFunction: lambda.Function;
+  public readonly pushSenderFunction: lambda.Function;
   public readonly httpApi: apigwv2.HttpApi;
   public readonly killSwitchParam: ssm.StringParameter;
   public readonly safetyAuditRule: events.Rule;
@@ -318,6 +320,109 @@ export class MatraGateStack extends cdk.Stack {
         'Wildcard permissions are strictly scoped to AWS actions without resource-level ARNs (X-Ray PutTraceSegments/PutTelemetryRecords, Textract DetectDocumentText, Polly SynthesizeSpeech), Bedrock foundation-model/inference-profile patterns, and ScanBucket object keys.',
     });
 
+    // 6b. Reminder push notifications (REQ-16): EventBridge Scheduler fires a one-time
+    // schedule per reminder; the sender Lambda re-reads the reminder and sends Web Push.
+    // The VAPID private key is a SecureString the operator creates (never in code):
+    //   python3 scripts/generate_vapid_keys.py
+    const vapidPrivateKeyParamName = '/matragate/prod/vapid-private-key';
+    const vapidSubject: string =
+      this.node.tryGetContext('vapidSubject') ?? 'mailto:matragate-alerts@example.invalid';
+
+    const pushLogGroup = new logs.LogGroup(this, 'MatraGatePushSenderLogGroup', {
+      retention: logs.RetentionDays.TWO_WEEKS,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const pushRole = new iam.Role(this, 'MatraGatePushSenderRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      description: 'Least-privilege role for the MATRAGATE reminder push sender',
+    });
+    pushLogGroup.grantWrite(pushRole);
+    pushRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'XRayTracingAccess',
+        actions: ['xray:PutTraceSegments', 'xray:PutTelemetryRecords'],
+        resources: ['*'],
+      }),
+    );
+    pushRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ReadVapidPrivateKey',
+        actions: ['ssm:GetParameter'],
+        resources: [
+          `arn:aws:ssm:${this.region}:${this.account}:parameter${vapidPrivateKeyParamName}`,
+        ],
+      }),
+    );
+
+    this.pushSenderFunction = new lambda.Function(this, 'MatraGatePushSenderFunction', {
+      functionName: 'MatraGatePushSenderFunction',
+      runtime: lambda.Runtime.PYTHON_3_12,
+      architecture: lambda.Architecture.ARM_64,
+      handler: hasDistLambda ? 'push_app.handler' : 'index.handler',
+      code: lambda.Code.fromAsset(hasDistLambda ? distLambdaPath : fallbackLambdaPath),
+      role: pushRole,
+      logGroup: pushLogGroup,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(30),
+      tracing: lambda.Tracing.ACTIVE,
+      environment: {
+        LEDGER_TABLE_NAME: this.ledgerTable.tableName,
+        VAPID_PRIVATE_KEY_PARAM: vapidPrivateKeyParamName,
+        VAPID_SUBJECT: vapidSubject,
+        POWERTOOLS_SERVICE_NAME: 'matragate-push',
+        LOG_LEVEL: 'INFO',
+      },
+    });
+    this.ledgerTable.grantReadWriteData(this.pushSenderFunction);
+
+    cdk.Validations.of(this.pushSenderFunction).acknowledge({
+      id: 'AwsSolutions-L1',
+      reason: 'Python 3.12 (ARM64) matches the shared MATRAGATE Lambda bundle.',
+    });
+    cdk.Validations.of(pushRole).acknowledge({
+      id: 'AwsSolutions-IAM5',
+      reason:
+        'Wildcards are limited to X-Ray actions without resource-level ARNs and the ledger table index grant.',
+    });
+
+    const reminderScheduleGroup = new scheduler.CfnScheduleGroup(this, 'ReminderScheduleGroup', {
+      name: 'matragate-reminders',
+    });
+    const schedulerRole = new iam.Role(this, 'ReminderSchedulerRole', {
+      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', {
+        conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+      }),
+      description: 'Lets EventBridge Scheduler invoke only the reminder push sender',
+    });
+    schedulerRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokePushSenderOnly',
+        actions: ['lambda:InvokeFunction'],
+        resources: [this.pushSenderFunction.functionArn],
+      }),
+    );
+
+    this.apiFunction.addEnvironment('REMINDER_SCHEDULE_GROUP', reminderScheduleGroup.name!);
+    this.apiFunction.addEnvironment('REMINDER_SENDER_ARN', this.pushSenderFunction.functionArn);
+    this.apiFunction.addEnvironment('REMINDER_SCHEDULER_ROLE_ARN', schedulerRole.roleArn);
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ScheduleReminderPushes',
+        actions: ['scheduler:CreateSchedule', 'scheduler:DeleteSchedule'],
+        resources: [
+          `arn:aws:scheduler:${this.region}:${this.account}:schedule/matragate-reminders/*`,
+        ],
+      }),
+    );
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'PassSchedulerRole',
+        actions: ['iam:PassRole'],
+        resources: [schedulerRole.roleArn],
+        conditions: { StringEquals: { 'iam:PassedToService': 'scheduler.amazonaws.com' } },
+      }),
+    );
+
     // 7. HTTP API Gateway with CORS, stage access logging, throttling, and all OpenAPI routes
     const apiAccessLogGroup = new logs.LogGroup(
       this,
@@ -380,6 +485,11 @@ export class MatraGateStack extends cdk.Stack {
       { path: '/v1/families', methods: [apigwv2.HttpMethod.POST] },
       { path: '/v1/families/{familyId}/invites', methods: [apigwv2.HttpMethod.POST] },
       { path: '/v1/invites/{code}/accept', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/families/{familyId}/push-subscriptions', methods: [apigwv2.HttpMethod.POST] },
+      {
+        path: '/v1/families/{familyId}/push-subscriptions/{subscriptionId}',
+        methods: [apigwv2.HttpMethod.DELETE],
+      },
       {
         path: '/v1/families/{familyId}/children/{childId}',
         methods: [apigwv2.HttpMethod.PUT],

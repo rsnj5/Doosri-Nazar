@@ -1,5 +1,6 @@
 import { BellRing, Check, Clock, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PushToggle } from "./PushToggle";
 import type { CabinetItem, LedgerResponse, ProposedUnit, Reminder, ReminderInput } from "../types";
 
 interface ReminderPanelProps {
@@ -11,6 +12,8 @@ interface ReminderPanelProps {
   onGiven: (reminder: Reminder) => void;
   onSkip: (reminder: Reminder) => Promise<void>;
   message: string | null;
+  /** Set when signed in to the live API: offers phone notifications for this family. */
+  pushFamilyId?: string;
 }
 
 function toLocalInput(ms: number): string {
@@ -23,7 +26,7 @@ function formatTime(iso: string): string {
   return new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
 
-export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onGiven, onSkip, message }: ReminderPanelProps) {
+export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onGiven, onSkip, message, pushFamilyId }: ReminderPanelProps) {
   const reminders = ledger?.reminders ?? [];
   const pending = reminders.filter((r) => r.status === "pending");
   const resolved = reminders.filter((r) => r.status !== "pending").slice(-3);
@@ -60,6 +63,7 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
         if (typeof Notification !== "undefined" && Notification.permission === "granted") {
           new Notification("MatraGate: dose reminder", {
             body: `${r.displayName} ${r.proposedAmount} ${r.proposedUnit} is due. Run the safety check before giving it.`,
+            tag: `reminder-${r.reminderId}`, // same tag as the server push, so the phone shows one notification
           });
         }
       }
@@ -74,6 +78,8 @@ export function ReminderPanel({ ledger, cabinetItems, caregiverId, onCreate, onG
         <BellRing className="h-4 w-4 text-sky-400" aria-hidden="true" />
         <h2 className="text-sm font-semibold text-slate-100">Next dose reminders</h2>
       </div>
+
+      {pushFamilyId && <PushToggle familyId={pushFamilyId} />}
 
       {eligibleEntries.length > 0 && (
         <div className="flex flex-wrap gap-2 text-[11px]">

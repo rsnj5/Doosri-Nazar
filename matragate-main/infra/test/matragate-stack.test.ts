@@ -101,13 +101,15 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
     });
   });
 
-  test('wires all 17 OpenAPI route bindings on HTTP API Gateway', () => {
+  test('wires all 19 OpenAPI route bindings on HTTP API Gateway', () => {
     const expectedRoutes = [
       'GET /v1/health',
       'GET /v1/me',
       'POST /v1/families',
       'POST /v1/families/{familyId}/invites',
       'POST /v1/invites/{code}/accept',
+      'POST /v1/families/{familyId}/push-subscriptions',
+      'DELETE /v1/families/{familyId}/push-subscriptions/{subscriptionId}',
       'PUT /v1/families/{familyId}/children/{childId}',
       'GET /v1/families/{familyId}/children/{childId}/ledger',
       'GET /v1/families/{familyId}/cabinet',
@@ -140,6 +142,31 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
     template.hasResourceProperties('AWS::Lambda::Function', {
       Environment: { Variables: Match.objectLike({ MATRAGATE_AUTH_REQUIRED: 'true' }) },
     });
+  });
+
+  test('reminder pushes: one-time schedules may only invoke the push sender (REQ-16)', () => {
+    template.hasResourceProperties('AWS::Scheduler::ScheduleGroup', { Name: 'matragate-reminders' });
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'MatraGatePushSenderFunction',
+      Environment: {
+        Variables: Match.objectLike({ VAPID_PRIVATE_KEY_PARAM: '/matragate/prod/vapid-private-key' }),
+      },
+    });
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'MatraGateApiFunction',
+      Environment: {
+        Variables: Match.objectLike({ REMINDER_SCHEDULE_GROUP: 'matragate-reminders' }),
+      },
+    });
+    template.hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({ Principal: { Service: 'scheduler.amazonaws.com' } }),
+        ]),
+      }),
+    });
+    // No secret value is ever placed in the template.
+    expect(JSON.stringify(template.toJSON())).not.toMatch(/BEGIN (EC )?PRIVATE KEY/);
   });
 
   test('provisions zero idle-cost infrastructure (no NAT Gateway, RDS, EKS, or OpenSearch)', () => {

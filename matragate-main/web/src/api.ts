@@ -256,3 +256,20 @@ export async function acceptInvite(code: string): Promise<{ familyId: string }> 
     body: "{}",
   });
 }
+
+export async function savePushSubscription(
+  familyId: string,
+  subscription: PushSubscriptionJSON
+): Promise<{ subscriptionId: string; familyId: string; userId: string }> {
+  return fetchJson(`/v1/families/${encodeURIComponent(familyId)}/push-subscriptions`, {
+    method: "POST",
+    body: JSON.stringify({ subscription }),
+  });
+}
+
+export async function deletePushSubscription(familyId: string, subscriptionId: string): Promise<void> {
+  await fetchJson(
+    `/v1/families/${encodeURIComponent(familyId)}/push-subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { method: "DELETE" }
+  );
+}

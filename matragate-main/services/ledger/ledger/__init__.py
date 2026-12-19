@@ -8,12 +8,14 @@ from .client import (
 )
 from .errors import CaregiverRaceConflictError
 from .membership import InviteError
+from .push import PushSubscriptionError
 
 __all__ = [
     "CaregiverRaceConflictError",
     "InMemoryLedgerClient",
     "InviteError",
     "LedgerClient",
+    "PushSubscriptionError",
     "ReminderConflictError",
     "compute_cabinet_hazards",
 ]

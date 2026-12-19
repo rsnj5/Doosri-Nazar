@@ -21,6 +21,7 @@ from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
 from .auth import auth_required, caller, family_for_request, is_member
 from .label_metadata import corroborate_expiry, parse_pack_size
+from .push import cancel_reminder_push, schedule_reminder_push
 from .tokens import issue_cabinet_token, issue_eval_token, verify_cabinet_token
 from .voice import build_explanation_text, synthesize_voice_explanation
 
@@ -681,6 +682,7 @@ def _handle_create_reminder(
     body: dict[str, Any],
     *,
     now_epoch_sec: int | None = None,
+    scheduler_client: Any = None,
 ) -> dict[str, Any]:
     now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
     created_by = str(body.get("createdBy") or "").strip()
@@ -742,7 +744,8 @@ def _handle_create_reminder(
         },
         now_epoch_sec=now,
     )
-    return _json_response(201, reminder)
+    push_scheduled = schedule_reminder_push(family_id, child_id, reminder, client=scheduler_client)
+    return _json_response(201, {**reminder, "pushScheduled": push_scheduled})
 
 
 def _handle_resolve_reminder(
@@ -753,6 +756,7 @@ def _handle_resolve_reminder(
     body: dict[str, Any],
     *,
     now_epoch_sec: int | None = None,
+    scheduler_client: Any = None,
 ) -> dict[str, Any]:
     status = body.get("status")
     caregiver_id = str(body.get("caregiverId") or "").strip()
@@ -785,6 +789,7 @@ def _handle_resolve_reminder(
         return _json_response(
             409, {"code": "ALREADY_RESOLVED", "message": exc.message, "status": exc.status}
         )
+    cancel_reminder_push(reminder_id, client=scheduler_client)
     return _json_response(200, reminder)
 
 
@@ -1231,6 +1236,27 @@ def _handle_accept_invite(
     return _json_response(200, {"familyId": member["familyId"], "member": member})
 
 
+def _handle_save_push_subscription(
+    ledger_client: Any, family_id: str, user: dict[str, str], body: dict[str, Any], *, now_epoch_sec: int | None
+) -> dict[str, Any]:
+    if not hasattr(ledger_client, "save_push_subscription"):
+        return _error_response(503, "PUSH_UNAVAILABLE", "Phone notifications are not available right now.")
+    try:
+        saved = ledger_client.save_push_subscription(
+            family_id, user["userId"], body.get("subscription"), now_epoch_sec=now_epoch_sec
+        )
+    except ValueError as exc:
+        return _error_response(400, "INVALID_SUBSCRIPTION", str(exc))
+    return _json_response(201, saved)
+
+
+def _handle_delete_push_subscription(ledger_client: Any, family_id: str, subscription_id: str) -> dict[str, Any]:
+    if not hasattr(ledger_client, "delete_push_subscription"):
+        return _error_response(503, "PUSH_UNAVAILABLE", "Phone notifications are not available right now.")
+    ledger_client.delete_push_subscription(family_id, subscription_id)
+    return _json_response(200, {"subscriptionId": subscription_id, "deleted": True})
+
+
 def handle_event(
     event: dict[str, Any],
     *,
@@ -1241,6 +1267,7 @@ def handle_event(
     s3_client: Any = None,
     polly_client: Any = None,
     events_client: Any = None,
+    scheduler_client: Any = None,
     now_epoch_sec: int | None = None,
 ) -> dict[str, Any]:
     """Testable entrypoint supporting explicit client injection."""
@@ -1264,7 +1291,7 @@ def handle_event(
     user = caller(event)
     if path == "/v1/me" or path == "/v1/families" or path.startswith("/v1/invites/") or (
         method == "POST" and re.fullmatch(r"/v1/families/[^/]+/invites", path)
-    ):
+    ) or re.fullmatch(r"/v1/families/[^/]+/push-subscriptions(/[^/]+)?", path):
         if user is None:
             return _error_response(401, "UNAUTHENTICATED", "Sign in first.")
     family_in_scope = family_for_request(method, path, body)
@@ -1286,6 +1313,15 @@ def handle_event(
     m_invite_accept = re.fullmatch(r"/v1/invites/([A-Za-z0-9]{6,20})/accept", path)
     if method == "POST" and m_invite_accept:
         return _handle_accept_invite(active_ledger, m_invite_accept.group(1), user, now_epoch_sec=now_epoch_sec)
+
+    m_push = re.fullmatch(r"/v1/families/([^/]+)/push-subscriptions", path)
+    if method == "POST" and m_push:
+        return _handle_save_push_subscription(
+            active_ledger, m_push.group(1), user, body, now_epoch_sec=now_epoch_sec
+        )
+    m_push_item = re.fullmatch(r"/v1/families/([^/]+)/push-subscriptions/([0-9a-f]{32})", path)
+    if method == "DELETE" and m_push_item:
+        return _handle_delete_push_subscription(active_ledger, m_push_item.group(1), m_push_item.group(2))
 
     m_child = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)", path)
     if method == "PUT" and m_child:
@@ -1311,7 +1347,12 @@ def handle_event(
     m_reminders = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)/reminders", path)
     if method == "POST" and m_reminders:
         return _handle_create_reminder(
-            active_ledger, m_reminders.group(1), m_reminders.group(2), body, now_epoch_sec=now_epoch_sec
+            active_ledger,
+            m_reminders.group(1),
+            m_reminders.group(2),
+            body,
+            now_epoch_sec=now_epoch_sec,
+            scheduler_client=scheduler_client,
         )
     m_resolve = re.fullmatch(
         r"/v1/families/([^/]+)/children/([^/]+)/reminders/([^/]+)/resolve", path
@@ -1324,6 +1365,7 @@ def handle_event(
             m_resolve.group(3),
             body,
             now_epoch_sec=now_epoch_sec,
+            scheduler_client=scheduler_client,
         )
 
     m_cabinet = re.fullmatch(r"/v1/families/([^/]+)/cabinet", path)

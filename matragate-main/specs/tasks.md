@@ -53,4 +53,5 @@
 - [x] **T4.4 `[P3]`** Next-dose reminders with Given / Not given; cut-strip picker with cabinet-first candidates, spelling-tolerant search and confirmation (`REQ-13`, ADR-0006).
 - [x] **T4.5 `[P3]`** PWA: family ID from the link (`?family=`), "Share with your partner", 5 s polling plus refresh on focus.
 - [x] **T4.6 `[P1]`** Parent sign-in (Cognito) + family membership + one-time invites; API checks membership on every family route (`REQ-15`).
+- [x] **T4.7 `[P1]`** Reminder push notifications: one-time EventBridge Scheduler schedule per reminder, push sender Lambda (Web Push/VAPID), service worker and "Turn on phone notifications" (`REQ-16`).
 

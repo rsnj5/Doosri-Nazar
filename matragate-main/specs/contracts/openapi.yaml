@@ -463,6 +463,83 @@ paths:
         "404":
           description: INVITE_INVALID (unknown, used or expired)
 
+  /v1/families/{familyId}/push-subscriptions:
+    post:
+      operationId: savePushSubscription
+      summary: Subscribe this phone to next-dose reminder notifications (Web Push, REQ-16)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subscription]
+              properties:
+                subscription:
+                  description: PushSubscription.toJSON() from the browser; endpoint must be https
+                  type: object
+                  required: [endpoint, keys]
+                  properties:
+                    endpoint:
+                      type: string
+                      format: uri
+                      maxLength: 1024
+                    keys:
+                      type: object
+                      required: [p256dh, auth]
+                      properties:
+                        p256dh:
+                          type: string
+                        auth:
+                          type: string
+      responses:
+        "201":
+          description: Saved (the same phone subscribing again replaces its earlier entry)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscriptionId, familyId, userId]
+                properties:
+                  subscriptionId:
+                    type: string
+                  familyId:
+                    type: string
+                  userId:
+                    type: string
+        "400":
+          description: INVALID_SUBSCRIPTION
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
+  /v1/families/{familyId}/push-subscriptions/{subscriptionId}:
+    delete:
+      operationId: deletePushSubscription
+      summary: Stop reminder notifications on a phone (REQ-16)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - name: subscriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{32}$"
+      responses:
+        "200":
+          description: Removed
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
 components:
   securitySchemes:
     parentJwt:
@@ -622,6 +699,11 @@ components:
               format: date-time
             doseId:
               type: string
+            pushScheduled:
+              type: boolean
+              description: >
+                Only on create. True when a one-time push to the family's subscribed
+                phones was scheduled for dueAt (REQ-16); false means in-app only.
 
     LedgerResponse:
       type: object

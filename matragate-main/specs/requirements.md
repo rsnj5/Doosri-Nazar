@@ -126,6 +126,14 @@
 - **REQ-15.4:** WHEN the PWA runs without an API (offline demo), THE PWA SHALL keep the local simulator and SHALL say that the `?family=` link is not protected.
 - **Verification:** `pytest` `test_auth_membership.py` (401, 403, single-use invite on moto) + CDK jest (authorizer on every private route) + `web/` `AuthGate.test.tsx`.
 
+### REQ-16 — Reminder Notifications on the Phone
+- **REQ-16.1:** WHEN a parent creates a next-dose reminder, THE SYSTEM SHALL create a one-time EventBridge Scheduler schedule at `dueAt` that invokes only the push sender Lambda, and SHALL report `pushScheduled`. If scheduling fails, the reminder SHALL still be saved and shown in the app.
+- **REQ-16.2:** WHEN the schedule fires, THE push sender SHALL re-read the reminder and SHALL send nothing if it is no longer `pending`. Otherwise it SHALL send an encrypted Web Push (VAPID, `aes128gcm`, 30-minute TTL) to every phone subscribed for that family, and SHALL delete subscriptions the push service reports as gone (404/410).
+- **REQ-16.3:** WHEN a reminder is marked Given or Not given, THE SYSTEM SHALL delete its schedule (best effort; REQ-16.2 covers a race).
+- **REQ-16.4:** THE notification SHALL only say that the reminder is due and that the app checks the dose again. It SHALL NOT tell the parent to give the dose. The VAPID private key SHALL live only in an SSM SecureString created by the operator, never in code or the template.
+- **REQ-16.5:** THE PWA SHALL offer "Turn on phone notifications" only when signed in to the live API. On iPhone it SHALL explain that the app must be added to the Home Screen first. The service worker SHALL NOT cache pages or API answers.
+- **Verification:** `pytest` `test_push_reminders.py` (schedule on moto, skip when resolved, dead phones removed, real `aes128gcm` round trip) + CDK jest (schedule group, invoke-only role, no key in template) + `web/` `push.test.ts`.
+
 ---
 
 ## 5. End-to-End Traceability Matrix
@@ -147,3 +155,4 @@
 | `REQ-13` | `openapi.yaml` (`/v1/families/{familyId}/cabinet`, `/cabinet/scan`, `/reminders`, `/v1/catalog`) | `services/ledger` + `services/agent/tests/test_cabinet_reminders_identification.py` + `web/` | P1, P3 |
 | `REQ-14` | `forbid_unchecked_ingredient` | `symcc::T11` + `pytest` | P2 |
 | `REQ-15` | `parentJwt` security scheme + `HttpUserPoolAuthorizer` + `FAMILY#/MEMBER#` items | `pytest` + CDK jest + `vitest` | P1 |
+| `REQ-16` | EventBridge Scheduler `matragate-reminders` + `MatraGatePushSenderFunction` + `PUSHSUB#` items + `public/sw.js` | `pytest` + CDK jest + `vitest` | P1/P3 |

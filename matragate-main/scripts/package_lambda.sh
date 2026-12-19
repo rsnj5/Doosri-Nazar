@@ -39,6 +39,21 @@ from agent.handler import lambda_handler as handler  # noqa: E402
 __all__ = ["handler"]
 PY
 
+cat > "$DIST_DIR/push_app.py" <<'PY'
+"""AWS Lambda entrypoint for the reminder push sender (invoked by EventBridge Scheduler)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+os.environ.setdefault("MATRAGATE_ROOT", str(Path(__file__).resolve().parent))
+
+from agent.push import sender_handler as handler  # noqa: E402
+
+__all__ = ["handler"]
+PY
+
 if [ "${1:-}" = "--install-deps" ]; then
   echo ">>> Installing ARM64 Python 3.12 dependencies into $DIST_DIR"
   uv pip install \
