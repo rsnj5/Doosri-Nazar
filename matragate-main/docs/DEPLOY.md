@@ -70,7 +70,7 @@ aws ssm put-parameter --region ap-south-1 --type SecureString --name /matragate/
 
 ## 6. Package the backend (Git Bash)
 
-Open **Git Bash** in `matragate-main` (the same session needs `AWS_PROFILE` only for later steps):
+Open **Git Bash** in `matragate-main` (this step needs no AWS sign-in):
 
 ```bash
 bash scripts/package_lambda.sh --install-deps
