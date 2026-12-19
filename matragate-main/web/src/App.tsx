@@ -516,6 +516,7 @@ function FamilyApp({
                 onConfirmAndLog={handleConfirmAndLog}
                 onAddToCabinet={handleAddOfferToCabinet}
                 addedToCabinet={addedToCabinet}
+                childName={ledger.child.name}
               />
             )}
 

@@ -1,6 +1,6 @@
 import { AlertOctagon, CheckCircle2, HelpCircle, PackagePlus, PauseCircle, ShieldAlert, Volume2 } from "lucide-react";
 import { useState } from "react";
-import { plainExplanation, prettyIngredient, verdictKind, verdictTitle, type VerdictKind } from "../friendly";
+import { prettyIngredient, verdictKind, verdictReasons, verdictTitle, type VerdictKind } from "../friendly";
 import type { EvaluateResponse } from "../types";
 
 interface VerdictCardProps {
@@ -11,6 +11,7 @@ interface VerdictCardProps {
   onConfirmAndLog: () => Promise<void>;
   onAddToCabinet?: () => Promise<void>;
   addedToCabinet?: boolean;
+  childName?: string;
 }
 
 const STYLE: Record<VerdictKind, string> = {
@@ -57,6 +58,7 @@ export function VerdictCard({
   onConfirmAndLog,
   onAddToCabinet,
   addedToCabinet = false,
+  childName,
 }: VerdictCardProps) {
   const [speaking, setSpeaking] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -68,21 +70,16 @@ export function VerdictCard({
   const showIbu = (pkSummary.ibuSingleMgPerKg ?? 0) > 0;
   const showPcm = pkSummary.pcmSingleMgPerKg > 0;
   const offer = evaluation.cabinetOffer;
-  const explanation = plainExplanation(evaluation.explanationText);
+  const reasons = verdictReasons(evaluation, childName).filter(
+    (r) => !(unchecked.length > 0 && r.startsWith(evaluation.language === "hi" ? "इसके एक घटक" : "We have no dose limits"))
+  );
+  const spoken = [verdictTitle(kind, evaluation.language), ...reasons].join(". ");
   const medicineName = extraction.identificationSource === "unidentified" ? null : extraction.brandName;
 
   const playVoice = () => {
-    if (evaluation.audioBase64) {
-      setSpeaking(true);
-      const audio = new Audio(`data:audio/mp3;base64,${evaluation.audioBase64}`);
-      audio.onended = () => setSpeaking(false);
-      audio.onerror = () => setSpeaking(false);
-      void audio.play().catch(() => setSpeaking(false));
-      return;
-    }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(explanation);
+      const utter = new SpeechSynthesisUtterance(spoken);
       utter.lang = evaluation.language === "hi" ? "hi-IN" : "en-IN";
       utter.rate = 0.95;
       utter.onend = () => setSpeaking(false);
@@ -107,7 +104,11 @@ export function VerdictCard({
         </div>
       </div>
 
-      <p className="text-sm leading-relaxed text-slate-200">{explanation}</p>
+      <ul className="space-y-1.5 text-sm leading-relaxed text-slate-200">
+        {reasons.map((r) => (
+          <li key={r}>{r}</li>
+        ))}
+      </ul>
 
       {unchecked.length > 0 && (
         <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">

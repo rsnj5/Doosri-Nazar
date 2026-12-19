@@ -90,3 +90,93 @@ export function prettyIngredient(name: string): string {
   const s = name.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
+
+const REASONS: Record<string, { en: string; hi: string }> = {
+  SINGLE_DOSE_EXCEEDED: {
+    en: "This is more than one safe dose for your child's weight.",
+    hi: "यह आपके बच्चे के वज़न के हिसाब से एक सुरक्षित खुराक से ज़्यादा है।",
+  },
+  CUMULATIVE_24H_LIMIT: {
+    en: "This would be too much medicine in 24 hours.",
+    hi: "इससे 24 घंटे में दवा बहुत ज़्यादा हो जाएगी।",
+  },
+  MIN_INTERVAL_VIOLATED: {
+    en: "It's too soon after the last dose. Wait longer before the next one.",
+    hi: "पिछली खुराक को अभी बहुत कम समय हुआ है। अगली खुराक के लिए और इंतज़ार करें।",
+  },
+  PCM_IBU_SWITCH_NEEDS_ADVICE: {
+    en: "Your child had a different fever medicine recently. Ask a doctor before switching.",
+    hi: "बच्चे को हाल ही में दूसरी बुखार की दवा दी गई है। बदलने से पहले डॉक्टर से पूछें।",
+  },
+  UNDER_4_RESTRICTED_FDC: {
+    en: "Cold medicines with this mix of ingredients are not for children under 4.",
+    hi: "इन दवाओं के मेल वाली सर्दी की दवा 4 साल से छोटे बच्चों के लिए नहीं है।",
+  },
+  UNDER_6M_IBUPROFEN: {
+    en: "Ibuprofen is not for babies under 6 months.",
+    hi: "आइबुप्रोफेन 6 महीने से छोटे बच्चों के लिए नहीं है।",
+  },
+  UNDER_3M_DOCTOR_REQUIRED: {
+    en: "Babies under 3 months need a doctor before any medicine.",
+    hi: "3 महीने से छोटे बच्चे को कोई भी दवा देने से पहले डॉक्टर ज़रूरी है।",
+  },
+  UNVERIFIABLE_LABEL: {
+    en: "We couldn't read the medicine's ingredients and strength clearly.",
+    hi: "दवा के घटक और मात्रा साफ़ नहीं पढ़ी जा सकीं।",
+  },
+  UNSAFE_TABLET_SPLIT: {
+    en: "This tablet should not be split for a child.",
+    hi: "यह गोली बच्चे के लिए तोड़कर नहीं देनी चाहिए।",
+  },
+  KILL_SWITCH_ACTIVE: {
+    en: "Dose checks are paused right now. Ask a doctor or pharmacist.",
+    hi: "खुराक जांच अभी रुकी हुई है। डॉक्टर या फार्मासिस्ट से पूछें।",
+  },
+  DUPLICATE_CAREGIVER_WINDOW: {
+    en: "A dose was logged a moment ago. Check with your partner first.",
+    hi: "अभी-अभी एक खुराक दर्ज हुई है। पहले अपने साथी से पूछें।",
+  },
+  NO_DOSE_RULE: {
+    en: "We have no dose limits for one of its ingredients, so we can't say it's safe. Ask a pharmacist.",
+    hi: "इसके एक घटक की खुराक सीमा हमारे पास नहीं है, इसलिए हम इसे सुरक्षित नहीं कह सकते। फार्मासिस्ट से पूछें।",
+  },
+  ANTIHISTAMINE_UNDER_2Y: {
+    en: "This allergy medicine needs a doctor's advice for children under 2.",
+    hi: "2 साल से छोटे बच्चों के लिए इस एलर्जी की दवा पर डॉक्टर की सलाह ज़रूरी है।",
+  },
+  ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED: {
+    en: "This is more than the label allows in one dose for your child's age.",
+    hi: "यह आपके बच्चे की उम्र के लिए लेबल पर लिखी एक खुराक से ज़्यादा है।",
+  },
+  ANTIHISTAMINE_24H_LIMIT: {
+    en: "This would be more than the label allows in 24 hours.",
+    hi: "इससे 24 घंटे में लेबल की सीमा से ज़्यादा हो जाएगा।",
+  },
+  ANTIHISTAMINE_MIN_INTERVAL: {
+    en: "It's too soon after the last dose of this allergy medicine.",
+    hi: "इस एलर्जी की दवा की पिछली खुराक को अभी बहुत कम समय हुआ है।",
+  },
+};
+
+/** One short sentence per reason, in the parent's language. */
+export function verdictReasons(evaluation: EvaluateResponse, childName?: string): string[] {
+  const lang: LanguageCode = evaluation.language === "hi" ? "hi" : "en";
+  if (evaluation.verdict === "ALLOW") {
+    const who = childName?.trim();
+    return [
+      lang === "hi"
+        ? `यह खुराक ${who ? `${who} की` : "बच्चे की"} उम्र और वज़न के लिए सीमा के अंदर है। दवा के साथ आए कप या ड्रॉपर से नापें।`
+        : `This dose is within the limit for ${who ? `${who}'s` : "your child's"} age and weight. Measure it with the cup or dropper that came with the medicine.`,
+    ];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const code of evaluation.reasonCodes) {
+    const text = REASONS[code]?.[lang];
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      out.push(text);
+    }
+  }
+  return out.length ? out : [plainExplanation(evaluation.explanationText)];
+}
