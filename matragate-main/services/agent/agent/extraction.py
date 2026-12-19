@@ -31,13 +31,15 @@ Return ONLY a single valid JSON object matching this exact schema (no markdown, 
       "name": "printed active salt name (e.g. Paracetamol IP)",
       "mgPerUnit": number (normalized to mg per 1 mL for drops/syrup/suspension, or mg per 1 tablet for tablet; 0 if missing/unreadable)
     }
-  ]
+  ],
+  "expiry": "YYYY-MM" or null (the printed EXPIRY date only, e.g. "EXP. 03/2028" -> "2028-03"; never the MFG/manufacturing date; null if not clearly printed)
 }
 
 CRITICAL FAIL-CLOSED RULES:
 1. If the image is a scissor-cut blister strip, obscured by foil glare, blurry, or missing the active salt OR mg strength, set "labelCompleteness": "clipped" (or "unreadable") and "confidencePct" < 70.
 2. NEVER guess or fill in mg strength from brand memory when foil text is physically clipped or illegible.
 3. For "Each 5 ml contains: Paracetamol IP 120 mg", divide by 5 and return mgPerUnit: 24.0.
+4. Never guess an expiry date. If only a MFG date is visible, return "expiry": null.
 """
 
 

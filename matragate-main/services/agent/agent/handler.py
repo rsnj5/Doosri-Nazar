@@ -19,7 +19,7 @@ from .corroboration import corroborate_extraction
 from .demo_scenarios import get_demo_scenario
 from .extraction import DEFAULT_BEDROCK_MODEL_ID, run_parallel_extraction
 from .strands_orchestrator import CedarCommitDeniedError, authorize_commit_via_cedar
-from .label_metadata import parse_expiry, parse_pack_size
+from .label_metadata import corroborate_expiry, parse_pack_size
 from .tokens import issue_cabinet_token, issue_eval_token, verify_cabinet_token
 from .voice import build_explanation_text, synthesize_voice_explanation
 
@@ -127,6 +127,7 @@ def _cabinet_item_from_label(
     corroborated: dict[str, Any],
     catalog_product: dict[str, Any] | None,
     textract_lines: list[str],
+    nova_extraction: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a cabinet item from a label-verified scan (composition exactly as verified)."""
     formulation = corroborated["formulation"]
@@ -160,7 +161,7 @@ def _cabinet_item_from_label(
         "adultFormulation": bool(corroborated.get("adultFormulation", False)),
         "splittable": bool(corroborated.get("splittable", False)),
     }
-    expiry = parse_expiry(textract_lines)
+    expiry = corroborate_expiry((nova_extraction or {}).get("expiry"), textract_lines)
     if expiry:
         item["expiry"] = expiry
     pack = parse_pack_size(textract_lines, formulation)
@@ -563,7 +564,7 @@ def _handle_cabinet_scan(
                 "candidates": _identification_candidates(corroborated["brandName"], items),
             },
         )
-    item = _cabinet_item_from_label(corroborated, catalog_product, label["textractLines"])
+    item = _cabinet_item_from_label(corroborated, catalog_product, label["textractLines"], nova_ext)
     item["addedBy"] = added_by
     data = deps.ledger_add_cabinet_item(ledger_client, family_id, item)
     return _json_response(200, {**data, "addedItem": item})
@@ -1087,7 +1088,9 @@ def _handle_evaluate(
 
     cabinet_offer: dict[str, Any] | None = None
     if identification_source == "label" and corroborated["formulation"] in {"drops", "syrup", "suspension", "tablet"}:
-        candidate = _cabinet_item_from_label(corroborated, catalog_product, textract_lines)
+        candidate = _cabinet_item_from_label(
+            corroborated, catalog_product, textract_lines, label.get("novaExtraction")
+        )
         if candidate["productId"] not in cabinet_by_id:
             cabinet_offer = {
                 "candidate": {
