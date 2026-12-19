@@ -1271,7 +1271,7 @@ export class LocalMatraGateSimulator {
         awsProof: {
           region: "ap-south-1",
           xrayTraceId: `Root=1-sim-${Math.random().toString(16).slice(2, 14)}`,
-          bedrockModelId: "apac.amazon.nova-lite-v1:0",
+          bedrockModelId: "amazon.nova-2-lite-v1:0",
           textractBlockCount: known.textractBlockCount,
           cedarLatencyMs: 0.42,
           policySha256: SIM_POLICY_SHA256,

@@ -528,7 +528,7 @@ function FamilyApp({
   const hudProof: AwsProof = evaluation?.awsProof ?? {
     region: health?.region ?? "ap-south-1",
     xrayTraceId: "Root=1-ready-awaiting-eval",
-    bedrockModelId: "apac.amazon.nova-lite-v1:0",
+    bedrockModelId: "amazon.nova-2-lite-v1:0",
     textractBlockCount: 0,
     cedarLatencyMs: 0,
     policySha256: health?.policySha256 ?? "pending",
