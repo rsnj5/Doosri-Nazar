@@ -91,9 +91,11 @@ def test_demo2_cpm_pe_cold_syrup_stacking_under4_denied() -> None:
         cedar_context=pk["cedarContext"],
     )
     assert verdict["verdict"] == "DENY"
+    # CPM and phenylephrine have no dose rules, so the combo is also "not checked" (REQ-14).
     assert set(verdict["reasonCodes"]) == {
         "CUMULATIVE_24H_LIMIT",
         "UNDER_4_RESTRICTED_FDC",
+        "NO_DOSE_RULE",
     }
 
 

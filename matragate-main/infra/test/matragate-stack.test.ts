@@ -101,14 +101,25 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
     });
   });
 
-  test('wires all 8 OpenAPI route bindings on HTTP API Gateway', () => {
+  test('wires all 19 OpenAPI route bindings on HTTP API Gateway', () => {
     const expectedRoutes = [
       'GET /v1/health',
+      'GET /v1/me',
+      'POST /v1/families',
+      'POST /v1/families/{familyId}/invites',
+      'POST /v1/invites/{code}/accept',
+      'POST /v1/families/{familyId}/push-subscriptions',
+      'DELETE /v1/families/{familyId}/push-subscriptions/{subscriptionId}',
       'PUT /v1/families/{familyId}/children/{childId}',
       'GET /v1/families/{familyId}/children/{childId}/ledger',
       'GET /v1/families/{familyId}/cabinet',
       'POST /v1/families/{familyId}/cabinet',
+      'PATCH /v1/families/{familyId}/cabinet/{productId}',
       'DELETE /v1/families/{familyId}/cabinet/{productId}',
+      'POST /v1/families/{familyId}/cabinet/scan',
+      'POST /v1/families/{familyId}/children/{childId}/reminders',
+      'POST /v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve',
+      'GET /v1/catalog',
       'POST /v1/evaluate',
       'POST /v1/doses/commit',
     ];
@@ -117,6 +128,52 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
         RouteKey: routeKey,
       });
     }
+  });
+
+  test('every family route requires a Cognito sign-in; only health and catalog are public', () => {
+    template.resourceCountIs('AWS::Cognito::UserPool', 1);
+    template.hasResourceProperties('AWS::ApiGatewayV2::Authorizer', { AuthorizerType: 'JWT' });
+    const routes = template.findResources('AWS::ApiGatewayV2::Route');
+    for (const route of Object.values(routes)) {
+      const key: string = (route as any).Properties.RouteKey;
+      const isPublic = key === 'GET /v1/health' || key === 'GET /v1/catalog';
+      expect((route as any).Properties.AuthorizationType ?? 'NONE').toBe(isPublic ? 'NONE' : 'JWT');
+    }
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      Environment: { Variables: Match.objectLike({ MATRAGATE_AUTH_REQUIRED: 'true' }) },
+    });
+  });
+
+  test('reminder pushes: one-time schedules may only invoke the push sender (REQ-16)', () => {
+    template.hasResourceProperties('AWS::Scheduler::ScheduleGroup', { Name: 'matragate-reminders' });
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'MatraGatePushSenderFunction',
+      Environment: {
+        Variables: Match.objectLike({ VAPID_PRIVATE_KEY_PARAM: '/matragate/prod/vapid-private-key' }),
+      },
+    });
+    template.hasResourceProperties('AWS::Lambda::Function', {
+      FunctionName: 'MatraGateApiFunction',
+      Environment: {
+        Variables: Match.objectLike({ REMINDER_SCHEDULE_GROUP: 'matragate-reminders' }),
+      },
+    });
+    template.hasResourceProperties('AWS::IAM::Role', {
+      AssumeRolePolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({ Principal: { Service: 'scheduler.amazonaws.com' } }),
+        ]),
+      }),
+    });
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({ Sid: 'NotifyPartnerOfLoggedDose', Action: 'lambda:InvokeFunction' }),
+        ]),
+      }),
+    });
+    // No secret value is ever placed in the template.
+    expect(JSON.stringify(template.toJSON())).not.toMatch(/BEGIN (EC )?PRIVATE KEY/);
   });
 
   test('provisions zero idle-cost infrastructure (no NAT Gateway, RDS, EKS, or OpenSearch)', () => {

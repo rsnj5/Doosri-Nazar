@@ -1,7 +1,9 @@
 import {
   AlertOctagon,
   CheckCircle2,
+  HelpCircle,
   Lock,
+  PackagePlus,
   ShieldAlert,
   Smartphone,
   Volume2,
@@ -18,6 +20,35 @@ interface VerdictCardProps {
   raceRunning: boolean;
   onConfirmAndLog: () => Promise<void>;
   onSimulateRace: () => Promise<void>;
+  onAddToCabinet?: () => Promise<void>;
+  addedToCabinet?: boolean;
+}
+
+const IDENTIFICATION_BADGE: Record<string, string> = {
+  label: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
+  cabinet: "border-sky-500/40 bg-sky-500/10 text-sky-300",
+  parent_confirmed: "border-violet-500/40 bg-violet-500/10 text-violet-300",
+  unidentified: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+};
+
+function DoseBar({ label, value, cap }: { label: string; value: number; cap: number }) {
+  const pct = Math.min(100, Math.round((value / cap) * 100));
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+      <div className="flex items-center justify-between text-xs mb-1.5">
+        <span className="text-slate-400">{label}</span>
+        <span className="font-mono font-semibold text-slate-100 tabular-nums">
+          {value.toFixed(2)} / {cap.toFixed(1)} mg/kg
+        </span>
+      </div>
+      <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          className={`h-full transition-all ${value > cap ? "bg-red-500" : "bg-emerald-500"}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
 }
 
 export function VerdictCard({
@@ -29,34 +60,38 @@ export function VerdictCard({
   raceRunning,
   onConfirmAndLog,
   onSimulateRace,
+  onAddToCabinet,
+  addedToCabinet = false,
 }: VerdictCardProps) {
   const [speaking, setSpeaking] = useState(false);
+  const [adding, setAdding] = useState(false);
 
   const isAllow = evaluation.verdict === "ALLOW";
   const isUnverifiable =
     !isAllow && evaluation.reasonCodes.includes("UNVERIFIABLE_LABEL");
+  // "Not checked" only when the missing dose rule is the sole reason; a hard block still reads DENY.
+  const isNotChecked =
+    !isAllow && evaluation.reasonCodes.every((rc) => rc === "NO_DOSE_RULE");
 
   const bannerClasses = isAllow
     ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-100"
-    : isUnverifiable
+    : isUnverifiable || isNotChecked
       ? "border-amber-500/60 bg-amber-500/15 text-amber-100"
       : "border-red-500/60 bg-red-500/15 text-red-100";
 
   const bannerLabel = isAllow
     ? "ALLOW — WITHIN SAFE BOUNDS"
-    : isUnverifiable
-      ? "REFUSED — UNVERIFIABLE LABEL"
-      : "DENY — SAFETY BLOCK";
+    : isNotChecked
+      ? "NOT CHECKED — ASK A PHARMACIST"
+      : isUnverifiable
+        ? "REFUSED — UNVERIFIABLE LABEL"
+        : "DENY — SAFETY BLOCK";
 
   const { pkSummary, extraction } = evaluation;
-  const singlePct = Math.min(
-    100,
-    Math.round((pkSummary.pcmSingleMgPerKg / pkSummary.pcmSingleCapMgPerKg) * 100)
-  );
-  const dailyPct = Math.min(
-    100,
-    Math.round((pkSummary.pcm24hProjectedMgPerKg / pkSummary.pcm24hCapMgPerKg) * 100)
-  );
+  const unchecked = pkSummary.uncheckedIngredients ?? [];
+  const showIbu = (pkSummary.ibuSingleMgPerKg ?? 0) > 0;
+  const showPcm = pkSummary.pcmSingleMgPerKg > 0 || !showIbu;
+  const offer = evaluation.cabinetOffer;
 
   const playVoice = () => {
     if (evaluation.audioBase64) {
@@ -92,6 +127,8 @@ export function VerdictCard({
           <div className="flex items-center gap-2.5">
             {isAllow ? (
               <CheckCircle2 className="h-6 w-6 text-emerald-400 shrink-0" aria-hidden="true" />
+            ) : isNotChecked ? (
+              <HelpCircle className="h-6 w-6 text-amber-400 shrink-0" aria-hidden="true" />
             ) : isUnverifiable ? (
               <ShieldAlert className="h-6 w-6 text-amber-400 shrink-0" aria-hidden="true" />
             ) : (
@@ -100,6 +137,17 @@ export function VerdictCard({
             <div>
               <div className="text-base font-bold tracking-tight">{bannerLabel}</div>
               <div className="text-xs opacity-90">{extraction.brandName}</div>
+              {extraction.identificationLabel && (
+                <span
+                  data-testid="identification-badge"
+                  className={`mt-1 inline-block rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                    IDENTIFICATION_BADGE[extraction.identificationSource] ?? IDENTIFICATION_BADGE.unidentified
+                  }`}
+                >
+                  {extraction.identificationLabel}
+                  {extraction.cabinetItemSource === "manual" ? " · added manually, not verified from label" : ""}
+                </span>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -143,45 +191,32 @@ export function VerdictCard({
         )}
       </div>
 
+      {unchecked.length > 0 && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+          <strong>Not checked — ask a pharmacist.</strong> MatraGate has no dose rule for{" "}
+          <span className="font-semibold">{unchecked.map((n) => n.replace(/_/g, " ")).join(", ")}</span>, so it
+          will not say any amount is safe.
+        </div>
+      )}
+
       {/* Single-dose & 24h mg/kg progress bars */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-slate-400">Single Dose (Paracetamol)</span>
-            <span className="font-mono font-semibold text-slate-100 tabular-nums">
-              {pkSummary.pcmSingleMgPerKg.toFixed(2)} / {pkSummary.pcmSingleCapMgPerKg.toFixed(1)} mg/kg
-            </span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className={`h-full transition-all ${
-                pkSummary.pcmSingleMgPerKg > pkSummary.pcmSingleCapMgPerKg
-                  ? "bg-red-500"
-                  : "bg-emerald-500"
-              }`}
-              style={{ width: `${singlePct}%` }}
+        {showPcm && (
+          <>
+            <DoseBar label="Single Dose (Paracetamol)" value={pkSummary.pcmSingleMgPerKg} cap={pkSummary.pcmSingleCapMgPerKg} />
+            <DoseBar label="Projected 24h Total" value={pkSummary.pcm24hProjectedMgPerKg} cap={pkSummary.pcm24hCapMgPerKg} />
+          </>
+        )}
+        {showIbu && (
+          <>
+            <DoseBar label="Single Dose (Ibuprofen)" value={pkSummary.ibuSingleMgPerKg} cap={pkSummary.ibuSingleCapMgPerKg} />
+            <DoseBar
+              label="Projected 24h Ibuprofen"
+              value={pkSummary.ibu24hProjectedMgPerKg}
+              cap={pkSummary.ibu24hCapMgPerKg}
             />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-          <div className="flex items-center justify-between text-xs mb-1.5">
-            <span className="text-slate-400">Projected 24h Total</span>
-            <span className="font-mono font-semibold text-slate-100 tabular-nums">
-              {pkSummary.pcm24hProjectedMgPerKg.toFixed(2)} / {pkSummary.pcm24hCapMgPerKg.toFixed(1)} mg/kg
-            </span>
-          </div>
-          <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-            <div
-              className={`h-full transition-all ${
-                pkSummary.pcm24hProjectedMgPerKg > pkSummary.pcm24hCapMgPerKg
-                  ? "bg-red-500"
-                  : "bg-emerald-500"
-              }`}
-              style={{ width: `${dailyPct}%` }}
-            />
-          </div>
-        </div>
+          </>
+        )}
       </div>
 
       {/* Cedar policy badges */}
@@ -253,6 +288,32 @@ export function VerdictCard({
           {raceRunning ? "Firing 2 Phones..." : "Simulate Concurrent Parent Race (2 Phones)"}
         </button>
       </div>
+
+      {offer && onAddToCabinet && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="text-slate-300">
+            <span className="font-semibold text-emerald-300">Verified from label:</span>{" "}
+            {offer.candidate.displayName} — {offer.candidate.composition}
+            {offer.candidate.expiry ? ` · Exp ${offer.candidate.expiry}` : ""}
+          </div>
+          <button
+            type="button"
+            disabled={adding || addedToCabinet}
+            onClick={async () => {
+              setAdding(true);
+              try {
+                await onAddToCabinet();
+              } finally {
+                setAdding(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-60 px-3 py-1.5 font-semibold text-white"
+          >
+            <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+            {addedToCabinet ? "Added to cabinet" : adding ? "Adding..." : "Add to cabinet"}
+          </button>
+        </div>
+      )}
 
       {commitError && (
         <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">

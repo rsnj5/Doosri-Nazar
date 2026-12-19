@@ -22,10 +22,21 @@ def _safe_context(**overrides) -> dict:
         "ibu_24h_projected_mg_per_kg_x100": 0,
         "has_prior_pcm_dose": False,
         "hours_since_last_pcm_x10": 240,
+        "has_prior_ibu_dose": False,
+        "hours_since_last_ibu_x10": 240,
+        "has_unchecked_ingredient": False,
         "contains_cpm_pe_fdc": False,
         "is_split_tablet": False,
         "is_non_splittable": False,
         "duplicate_window_active": False,
+        "cet_single_mg_x100": 0,
+        "cet_24h_projected_mg_x100": 0,
+        "has_prior_cet_dose": False,
+        "hours_since_last_cet_x10": 240,
+        "lcet_single_mg_x100": 0,
+        "lcet_24h_projected_mg_x100": 0,
+        "has_prior_lcet_dose": False,
+        "hours_since_last_lcet_x10": 240,
     }
     ctx.update(overrides)
     return ctx
@@ -183,3 +194,102 @@ def test_proof_report_verification_detects_tampering(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert get_policy_metadata(proof_report_path=tampered)["symccVerified"] is False
+
+
+def test_req14_unchecked_ingredient_is_never_allowed() -> None:
+    res = _eval(_safe_context(child_age_months=60, has_unchecked_ingredient=True))
+    assert res["verdict"] == "DENY"
+    assert "NO_DOSE_RULE" in res["reasonCodes"]
+    assert "forbid_unchecked_ingredient" in res["cedarPoliciesTriggered"]
+
+
+def test_req03_ibuprofen_min_interval_six_hours() -> None:
+    blocked = _eval(
+        _safe_context(
+            child_age_months=60,
+            pcm_single_mg_per_kg_x100=0,
+            pcm_24h_projected_mg_per_kg_x100=0,
+            ibu_single_mg_per_kg_x100=556,
+            ibu_24h_projected_mg_per_kg_x100=1112,
+            has_prior_ibu_dose=True,
+            hours_since_last_ibu_x10=59,
+        )
+    )
+    assert blocked["verdict"] == "DENY"
+    assert "MIN_INTERVAL_VIOLATED" in blocked["reasonCodes"]
+
+    allowed = _eval(
+        _safe_context(
+            child_age_months=60,
+            pcm_single_mg_per_kg_x100=0,
+            pcm_24h_projected_mg_per_kg_x100=0,
+            ibu_single_mg_per_kg_x100=556,
+            ibu_24h_projected_mg_per_kg_x100=1112,
+            has_prior_ibu_dose=True,
+            hours_since_last_ibu_x10=60,
+        )
+    )
+    assert allowed["verdict"] == "ALLOW"
+
+    # The ibuprofen gap is not the paracetamol gap: a recent ibuprofen dose
+    # blocks paracetamol only through the switch rule (REQ-03.4).
+    pcm_only = _eval(
+        _safe_context(child_age_months=60, has_prior_ibu_dose=True, hours_since_last_ibu_x10=10)
+    )
+    assert pcm_only["verdict"] == "DENY"
+    assert pcm_only["reasonCodes"] == ["PCM_IBU_SWITCH_NEEDS_ADVICE"]
+
+
+def test_req04_under_3_months_needs_a_doctor() -> None:
+    for age in (0, 1, 2):
+        res = _eval(_safe_context(child_age_months=age))
+        assert res["verdict"] == "DENY"
+        assert "UNDER_3M_DOCTOR_REQUIRED" in res["reasonCodes"]
+        assert "forbid_under_3m_doctor_required" in res["cedarPoliciesTriggered"]
+    assert _eval(_safe_context(child_age_months=3))["verdict"] == "ALLOW"
+
+
+def test_req03_paracetamol_gap_only_blocks_paracetamol() -> None:
+    # A cetirizine-only dose 2 h after paracetamol is not a paracetamol dose.
+    res = _eval(
+        _safe_context(
+            child_age_months=60,
+            pcm_single_mg_per_kg_x100=0,
+            pcm_24h_projected_mg_per_kg_x100=0,
+            has_prior_pcm_dose=True,
+            hours_since_last_pcm_x10=20,
+            cet_single_mg_x100=250,
+            cet_24h_projected_mg_x100=250,
+        )
+    )
+    assert res["verdict"] == "ALLOW", res
+    blocked = _eval(_safe_context(child_age_months=60, has_prior_pcm_dose=True, hours_since_last_pcm_x10=20))
+    assert "MIN_INTERVAL_VIOLATED" in blocked["reasonCodes"]
+
+
+def _ibu_only(**kw) -> dict:
+    return _safe_context(
+        child_age_months=60,
+        pcm_single_mg_per_kg_x100=0,
+        pcm_24h_projected_mg_per_kg_x100=0,
+        ibu_single_mg_per_kg_x100=556,
+        ibu_24h_projected_mg_per_kg_x100=556,
+        **kw,
+    )
+
+
+def test_req03_4_ibuprofen_soon_after_paracetamol_is_denied() -> None:
+    res = _eval(_ibu_only(has_prior_pcm_dose=True, hours_since_last_pcm_x10=20))
+    assert res["verdict"] == "DENY"
+    assert "PCM_IBU_SWITCH_NEEDS_ADVICE" in res["reasonCodes"]
+    assert "forbid_pcm_ibu_switch_without_advice" in res["cedarPoliciesTriggered"]
+    later = _eval(_ibu_only(has_prior_pcm_dose=True, hours_since_last_pcm_x10=40))
+    assert "PCM_IBU_SWITCH_NEEDS_ADVICE" not in later["reasonCodes"]
+
+
+def test_req03_4_paracetamol_soon_after_ibuprofen_is_denied() -> None:
+    res = _eval(_safe_context(child_age_months=60, has_prior_ibu_dose=True, hours_since_last_ibu_x10=30))
+    assert res["verdict"] == "DENY"
+    assert "PCM_IBU_SWITCH_NEEDS_ADVICE" in res["reasonCodes"]
+    later = _eval(_safe_context(child_age_months=60, has_prior_ibu_dose=True, hours_since_last_ibu_x10=60))
+    assert "PCM_IBU_SWITCH_NEEDS_ADVICE" not in later["reasonCodes"]

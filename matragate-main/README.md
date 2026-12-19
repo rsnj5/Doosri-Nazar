@@ -23,9 +23,32 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
 | **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
 | **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
-| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **11 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
+| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **19 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
 | **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
 | **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
+
+### Dose limits the engine enforces
+
+| Medicine | Single dose | 24 h total | Minimum gap | Other |
+| --- | --- | --- | --- | --- |
+| Paracetamol | 15 mg/kg, never above 1000 mg | 60 mg/kg, never above 4000 mg | 4 h between paracetamol doses | Not within 6 h of ibuprofen |
+| Ibuprofen | 10 mg/kg, never above 400 mg | 30 mg/kg, never above 1200 mg | 6 h | Blocked under 6 months; not within 4 h of paracetamol |
+| Cetirizine, 2–5 years | 2.5 mg | 5 mg | 12 h | Under 2 years: ask a doctor |
+| Cetirizine, 6–11 years | 5 mg | 10 mg | 12 h | |
+| Cetirizine, 12 years and over | 10 mg | 10 mg | 24 h | |
+| Levocetirizine, 2–5 years | 1.25 mg | 1.25 mg | 24 h | Under 2 years: ask a doctor |
+| Levocetirizine, 6–11 years | 2.5 mg | 2.5 mg | 24 h | |
+| Levocetirizine, 12 years and over | 5 mg | 5 mg | 24 h | |
+| Anything else (mefenamic acid, CPM, PE, …) | — | — | — | **Not checked — ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
+
+Paracetamol and ibuprofen use the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). Cetirizine and levocetirizine use age-band limits from product labels (US FDA Drug Facts / prescribing information and UK SmPCs); where those labels differ, the stricter value is used (REQ-17). Each minimum gap applies to the next dose of that same medicine: the 4 h paracetamol gap, for example, does not block a cetirizine-only dose (Calpol leaflet and NHS: gap between paracetamol doses; Drugs.com and Patient.info list no cetirizine–paracetamol interaction). Switching between paracetamol and ibuprofen is blocked inside the other medicine's gap, because the NHS advises not giving them together and only alternating them if a doctor or nurse says to (REQ-03.4, `PCM_IBU_SWITCH_NEEDS_ADVICE`). Combination products such as Ibugesic Plus or Combiflam are checked against both limits; ask a pharmacist before using them in a child. The limits are encoded as written; the app itself has not been clinically validated.
+
+### Family sharing, cabinet and reminders
+
+- **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). The first parent taps **Create our family**; **Share with your partner** then makes a one-time invite link (`?invite=…`, valid 48 hours). The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
+- **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
+- **Reminders:** set a next-dose time (never before the minimum gap). **Given** runs the safety check again before logging; **Not given** closes it. In the deployed app, tap **Turn on phone notifications** and both parents' phones get a notification when the reminder is due, even with the app closed (Web Push through EventBridge Scheduler, REQ-16). On iPhone, add the app to the Home Screen first. If a parent already marked the reminder, no notification is sent. When one parent logs a dose, the other parent's phone gets a "Dose logged" notification too, so nobody gives a second dose by mistake.
+- **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
 
 > **Honest Proof Boundary:** `cedar-policy-symcc` formally proves that the Cedar policy logic *always* returns `DENY` whenever computed inputs exceed safety invariants. Formal policy proofs cannot verify physical camera focus or lighting—which is why dual-OCR corroboration fails closed whenever label evidence is incomplete.
 
@@ -38,7 +61,7 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
 | **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
 | **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + 2 AM dark-slate PWA + AWS Live Proof HUD |
-| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-13`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 5 ADRs |
+| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-16`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 7 ADRs |
 
 ---
 
@@ -50,12 +73,32 @@ Run the full closed-loop verifier across all 5 stages (Spec Parity, Python + Mot
 ./scripts/verify.sh
 ```
 
+Step-by-step first deploy from Windows, including AWS account setup: [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
 Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
 
 ```bash
 ./scripts/package_lambda.sh --install-deps
 (cd infra && npx cdk deploy)
 ```
+
+For reminder notifications, generate a VAPID key pair once. Store the private key only in SSM (never in git), and pass a contact address for push services with `-c vapidSubject=mailto:<you>` on `cdk deploy`:
+
+```bash
+python3 scripts/generate_vapid_keys.py
+```
+
+```bash
+aws ssm put-parameter --region ap-south-1 --type SecureString --name /matragate/prod/vapid-private-key --value '<private key>'
+```
+
+Then build the PWA against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` outputs from `cdk deploy` and the public VAPID key:
+
+```bash
+cd web && VITE_API_BASE_URL=<HttpApiEndpoint> VITE_COGNITO_CLIENT_ID=<UserPoolClientId> VITE_COGNITO_REGION=ap-south-1 VITE_VAPID_PUBLIC_KEY=<public key> npm run build
+```
+
+Without `VITE_API_BASE_URL` the PWA runs the offline simulator with no sign-in.
 
 ---
 

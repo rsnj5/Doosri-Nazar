@@ -117,3 +117,53 @@ def verify_eval_token(
         raise ValueError("Evaluation token has expired")
 
     return payload
+
+
+CABINET_TOKEN_TTL_SECONDS = 86400
+
+
+def issue_cabinet_token(
+    *, family_id: str, item: dict[str, Any], now_epoch_sec: int | None = None
+) -> str:
+    """Sign a label-verified cabinet item so only a verified scan can be saved as "label"."""
+    now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
+    payload = {
+        "kind": "cabinet",
+        "familyId": str(family_id),
+        "item": item,
+        "iat": now,
+        "exp": now + CABINET_TOKEN_TTL_SECONDS,
+    }
+    payload_b64 = _b64url_encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    )
+    sig = hmac.new(_get_secret(), payload_b64.encode("ascii"), hashlib.sha256).digest()
+    return f"{payload_b64}.{_b64url_encode(sig)}"
+
+
+def verify_cabinet_token(
+    token: str, *, family_id: str, now_epoch_sec: int | None = None
+) -> dict[str, Any]:
+    """Return the signed cabinet item, or raise ValueError if forged, expired or for another family."""
+    if not isinstance(token, str) or token.count(".") != 1:
+        raise ValueError("Malformed cabinet token")
+    payload_b64, sig_b64 = token.split(".")
+    expected = hmac.new(_get_secret(), payload_b64.encode("ascii"), hashlib.sha256).digest()
+    try:
+        provided = _b64url_decode(sig_b64)
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Malformed cabinet token") from exc
+    if not hmac.compare_digest(expected, provided):
+        raise ValueError("Cabinet token signature verification failed")
+    if not isinstance(payload, dict) or payload.get("kind") != "cabinet":
+        raise ValueError("Not a cabinet token")
+    if payload.get("familyId") != str(family_id):
+        raise ValueError("Cabinet token familyId mismatch")
+    now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
+    if not isinstance(payload.get("exp"), int) or now > payload["exp"]:
+        raise ValueError("Cabinet token has expired")
+    item = payload.get("item")
+    if not isinstance(item, dict):
+        raise ValueError("Cabinet token has no item")
+    return item

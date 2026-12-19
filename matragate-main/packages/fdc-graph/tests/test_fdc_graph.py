@@ -44,7 +44,7 @@ def test_catalog_validates_against_frozen_schema() -> None:
     jsonschema.validate(instance=catalog, schema=schema)
 
     assert set(catalog["saltAliases"].keys()) == set(ALL_13_SALTS)
-    assert len(catalog["products"]) == 12
+    assert len(catalog["products"]) == 16
 
 
 @pytest.mark.parametrize(
@@ -183,3 +183,14 @@ def test_req06_adult_tablet_and_non_splittable_flags() -> None:
     )
     assert unknown_fdc_tab["adult_formulation"] is True
     assert unknown_fdc_tab["is_non_splittable"] is True
+
+
+def test_search_products_tolerates_spelling_but_never_changes_strength() -> None:
+    from fdc_graph import search_products
+
+    assert [p["id"] for p in search_products("dollo 650")] == ["dolo_650_tablet"]
+    assert [p["id"] for p in search_products("dolo 500")] == ["dolo_500_tablet"]
+    assert {p["id"] for p in search_products("dolo")} == {"dolo_500_tablet", "dolo_650_tablet"}
+    # A typed strength that no product carries returns nothing rather than a near miss.
+    assert search_products("dolo 625") == []
+    assert search_products("") == []

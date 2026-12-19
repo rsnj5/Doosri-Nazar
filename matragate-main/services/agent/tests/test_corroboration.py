@@ -167,3 +167,101 @@ def test_req07_5_conservative_max_concentration_selection() -> None:
     )
     assert result_lower["labelVerified"] is True
     assert result_lower["ingredients"][0]["mgPerUnit"] == 24.0
+
+
+def test_req07_price_on_label_cannot_corroborate_misread_strength() -> None:
+    """Calpol 250 (250 mg/5 mL) misread as 120 mg/5 mL must not pass via "M.R.P. Rs. 120"."""
+    aliases = get_salt_aliases()
+    nova = {
+        "brandName": "Calpol",
+        "formulation": "syrup",
+        "labelCompleteness": "complete",
+        "confidencePct": 95,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 24.0}],
+    }
+    textract_lines = [
+        "CALPOL 250",
+        "Paracetamol Paediatric Oral Suspension IP",
+        "Each 5 ml contains:",
+        "Paracetamol IP 250 mg",
+        "60 ml",
+        "M.R.P. Rs. 120 (Incl. of all taxes)",
+        "Dose: 5 ml as directed by physician",
+    ]
+    result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
+    assert result["labelVerified"] is False
+
+
+def test_req07_bottle_volume_cannot_corroborate_misread_strength() -> None:
+    """Drops misread as 15 mg/mL must not pass because the bottle says "15 ml"."""
+    aliases = get_salt_aliases()
+    nova = {
+        "brandName": "Paediatric Drops",
+        "formulation": "drops",
+        "labelCompleteness": "complete",
+        "confidencePct": 94,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 15.0}],
+    }
+    textract_lines = [
+        "PARACETAMOL PAEDIATRIC ORAL DROPS IP",
+        "Each ml contains:",
+        "Paracetamol IP 100 mg",
+        "15 ml",
+    ]
+    result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
+    assert result["labelVerified"] is False
+
+
+def test_req07_numbers_after_batch_mfg_exp_are_ignored() -> None:
+    aliases = get_salt_aliases()
+    nova = {
+        "brandName": "Generic Drops",
+        "formulation": "drops",
+        "labelCompleteness": "complete",
+        "confidencePct": 94,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 26.0}],
+    }
+    textract_lines = [
+        "Each ml contains:",
+        "Paracetamol IP 100 mg  Batch 26 mg",
+        "Mfg 26 mg Exp 26 mg",
+    ]
+    result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
+    assert result["labelVerified"] is False
+
+
+def test_req07_strength_on_another_salts_line_does_not_count() -> None:
+    """A CPM strength line must not corroborate a paracetamol strength."""
+    aliases = get_salt_aliases()
+    nova = {
+        "brandName": "Cold Syrup",
+        "formulation": "syrup",
+        "labelCompleteness": "complete",
+        "confidencePct": 94,
+        "ingredients": [
+            {"name": "Paracetamol IP", "mgPerUnit": 0.4},
+            {"name": "Chlorpheniramine Maleate IP", "mgPerUnit": 0.4},
+        ],
+    }
+    textract_lines = [
+        "Each 5 ml contains:",
+        "Paracetamol IP 125 mg",
+        "Chlorpheniramine Maleate IP 2 mg",
+    ]
+    result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
+    assert result["labelVerified"] is False
+
+
+def test_req07_salt_and_strength_split_across_lines_inside_composition_block() -> None:
+    aliases = get_salt_aliases()
+    nova = {
+        "brandName": "Generic Suspension",
+        "formulation": "suspension",
+        "labelCompleteness": "complete",
+        "confidencePct": 93,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 24.0}],
+    }
+    textract_lines = ["Each 5 ml contains:", "Paracetamol IP", "120 mg"]
+    result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
+    assert result["labelVerified"] is True
+    assert "120mg/5ml" in result["textractTokensMatched"]

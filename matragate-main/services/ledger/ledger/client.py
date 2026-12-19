@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import math
 import os
+import re
 import threading
 import time
 import uuid
@@ -21,6 +22,8 @@ from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import ClientError
 
 from .errors import CaregiverRaceConflictError
+from .membership import DynamoMembershipMixin, InMemoryMembershipMixin
+from .push import DynamoPushMixin, InMemoryPushMixin
 
 _SERIALIZER = TypeSerializer()
 _DESERIALIZER = TypeDeserializer()
@@ -41,6 +44,23 @@ def _is_moto_client(ddb_client: Any) -> bool:
 _PARACETAMOL_ALIASES = frozenset(
     {"paracetamol", "paracetamol ip", "acetaminophen", "pcm"}
 )
+
+
+CABINET_SOURCES = ("label", "manual")
+_EXPIRY_RE = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+EXPIRING_SOON_DAYS = 30
+DEFAULT_LOW_STOCK = {"ml": 20.0, "tablet": 4.0}
+REMINDER_STATUSES = ("pending", "given", "skipped")
+
+
+def _expiry_end_epoch(expiry: str) -> int:
+    """Medicines are usable through the last day of the printed expiry month (UTC)."""
+    year, month = (int(x) for x in expiry.split("-"))
+    if month == 12:
+        first_of_next = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    else:
+        first_of_next = datetime(year, month + 1, 1, tzinfo=timezone.utc)
+    return int(first_of_next.timestamp())
 
 
 def _iso_utc(epoch_sec: int) -> str:
@@ -144,7 +164,10 @@ def _normalize_cabinet_item(item: dict[str, Any], default_added_at: str | None =
         restricted = int(restricted)
 
     added_at = item.get("addedAt") or default_added_at or _iso_utc(int(time.time()))
-    return {
+    source = str(item.get("source") or "manual")
+    if source not in CABINET_SOURCES:
+        source = "manual"
+    normalized: dict[str, Any] = {
         "productId": str(item["productId"]),
         "displayName": str(item["displayName"]),
         "formulation": str(item["formulation"]),
@@ -153,7 +176,24 @@ def _normalize_cabinet_item(item: dict[str, Any], default_added_at: str | None =
         "ingredients": ingredients_out,
         "addedBy": str(item["addedBy"]),
         "addedAt": str(added_at),
+        "source": source,
+        "adultFormulation": bool(item.get("adultFormulation", False)),
+        "splittable": bool(item.get("splittable", False)),
     }
+    expiry = item.get("expiry")
+    if isinstance(expiry, str) and _EXPIRY_RE.fullmatch(expiry.strip()):
+        normalized["expiry"] = expiry.strip()
+    for key in ("quantityRemaining", "packSize", "lowStockThreshold"):
+        val = item.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            # Stock is decremented atomically without a floor, so clamp negatives here.
+            normalized[key] = max(0.0, float(val))
+    if "quantityRemaining" in normalized or "packSize" in normalized:
+        unit = item.get("quantityUnit")
+        if unit not in ("ml", "tablet"):
+            unit = "tablet" if normalized["formulation"] == "tablet" else "ml"
+        normalized["quantityUnit"] = unit
+    return normalized
 
 
 def _normalize_dose_record(raw: dict[str, Any]) -> dict[str, Any]:
@@ -175,12 +215,17 @@ def _normalize_dose_record(raw: dict[str, Any]) -> dict[str, Any]:
         record["cedarDecision"] = str(raw["cedarDecision"])
     if raw.get("evalHash") is not None:
         record["evalHash"] = str(raw["evalHash"])
+    if raw.get("cabinetProductId"):
+        record["cabinetProductId"] = str(raw["cabinetProductId"])
     return record
 
 
-def compute_cabinet_hazards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def compute_cabinet_hazards(
+    items: list[dict[str, Any]], now_epoch_sec: int | None = None
+) -> list[dict[str, Any]]:
     """Deterministically compute shelf-level hazards for Home Medicine Cabinet items (REQ-13)."""
     hazards: list[dict[str, Any]] = []
+    now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
 
     pcm_drops_ids: list[str] = []
     pcm_syrup_ids: list[str] = []
@@ -246,10 +291,127 @@ def compute_cabinet_hazards(items: list[dict[str, Any]]) -> list[dict[str, Any]]
             }
         )
 
+    expired_ids: list[str] = []
+    expiring_ids: list[str] = []
+    low_stock: list[tuple[str, str]] = []
+    for item in items:
+        product_id = str(item.get("productId", ""))
+        expiry = item.get("expiry")
+        if isinstance(expiry, str) and _EXPIRY_RE.fullmatch(expiry):
+            end = _expiry_end_epoch(expiry)
+            if now >= end:
+                expired_ids.append(product_id)
+            elif end - now <= EXPIRING_SOON_DAYS * 86400:
+                expiring_ids.append(product_id)
+        remaining = item.get("quantityRemaining")
+        if isinstance(remaining, (int, float)) and not isinstance(remaining, bool):
+            unit = str(item.get("quantityUnit") or "ml")
+            threshold = item.get("lowStockThreshold")
+            if not isinstance(threshold, (int, float)) or isinstance(threshold, bool):
+                threshold = DEFAULT_LOW_STOCK.get(unit, 0.0)
+                pack = item.get("packSize")
+                if isinstance(pack, (int, float)) and not isinstance(pack, bool) and pack > 0:
+                    # A full 15 mL drops bottle is not "low": cap the default at a quarter of the pack.
+                    threshold = min(threshold, float(pack) * 0.25)
+            if remaining <= threshold:
+                low_stock.append((product_id, str(item.get("displayName") or product_id)))
+
+    if expired_ids:
+        hazards.append(
+            {
+                "code": "EXPIRED_ON_SHELF",
+                "severity": "HIGH",
+                "message": (
+                    "A medicine on the shelf is past its printed expiry date. Do not use it; "
+                    "ask a pharmacist how to dispose of it."
+                ),
+                "productIds": expired_ids,
+            }
+        )
+    if expiring_ids:
+        hazards.append(
+            {
+                "code": "EXPIRING_SOON",
+                "severity": "MEDIUM",
+                "message": f"A medicine on the shelf expires within {EXPIRING_SOON_DAYS} days.",
+                "productIds": expiring_ids,
+            }
+        )
+    if low_stock:
+        names = ", ".join(name for _, name in low_stock)
+        hazards.append(
+            {
+                "code": "LOW_STOCK",
+                "severity": "MEDIUM",
+                "message": f"Running low: {names}. Restock before the next night of fever.",
+                "productIds": [pid for pid, _ in low_stock],
+            }
+        )
+
     return hazards
 
 
-class LedgerClient:
+class ReminderConflictError(Exception):
+    """Raised when a reminder was already resolved (e.g. both parents tapped "Given")."""
+
+    def __init__(self, message: str, status: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _normalize_reminder(raw: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "reminderId": str(raw["reminderId"]),
+        "dueAt": str(raw["dueAt"]),
+        "dueEpochSec": int(raw["dueEpochSec"]),
+        "displayName": str(raw["displayName"]),
+        "proposedAmount": float(raw["proposedAmount"]),
+        "proposedUnit": str(raw["proposedUnit"]),
+        "createdBy": str(raw["createdBy"]),
+        "createdAt": str(raw["createdAt"]),
+        "status": str(raw.get("status") or "pending"),
+    }
+    for key in ("cabinetProductId", "note", "resolvedBy", "resolvedAt", "doseId"):
+        if raw.get(key):
+            out[key] = str(raw[key])
+    return out
+
+
+def _visible_reminders(reminders: list[dict[str, Any]], now: int) -> list[dict[str, Any]]:
+    """Pending reminders plus anything resolved or due within the last 24 hours."""
+    visible = [
+        r for r in reminders if r["status"] == "pending" or r["dueEpochSec"] >= now - 86400
+    ]
+    visible.sort(key=lambda r: (r["dueEpochSec"], r["reminderId"]))
+    return visible
+
+
+def _build_reminder(
+    family_id: str, child_id: str, reminder: dict[str, Any], now: int
+) -> dict[str, Any]:
+    due = int(reminder["dueEpochSec"])
+    item: dict[str, Any] = {
+        "reminderId": str(reminder.get("reminderId") or f"rem-{uuid.uuid4().hex[:12]}"),
+        "familyId": str(family_id),
+        "childId": str(child_id),
+        "dueEpochSec": due,
+        "dueAt": _iso_utc(due),
+        "displayName": str(reminder["displayName"]),
+        "proposedAmount": float(reminder["proposedAmount"]),
+        "proposedUnit": str(reminder["proposedUnit"]),
+        "createdBy": str(reminder["createdBy"]),
+        "createdAt": _iso_utc(now),
+        "status": "pending",
+    }
+    if reminder.get("cabinetProductId"):
+        item["cabinetProductId"] = str(reminder["cabinetProductId"])
+    if reminder.get("note"):
+        item["note"] = str(reminder["note"])[:140]
+    return item
+
+
+class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
     """Amazon DynamoDB single-table client for MATRAGATE family ledger & cabinet."""
 
     def __init__(
@@ -414,15 +576,128 @@ class LedgerClient:
             and (now - last_dose_epoch_sec) < self.min_lock_seconds
         )
 
+        reminders = _visible_reminders(
+            [
+                _normalize_reminder(r)
+                for r in self._query_prefix(f"FAMILY#{family_id}#CHILD#{child_id}", "REMINDER#")
+            ],
+            now,
+        )
+
         return {
             "child": child_profile,
             "stateVersion": state_version,
             "rolling24hMg": rolling_24h_mg,
             "rolling24hMgPerKg": rolling_24h_mg_per_kg,
             "doses": doses,
+            "reminders": reminders,
             "lastDoseEpochSec": last_dose_epoch_sec,
             "duplicateWindowActive": duplicate_window_active,
         }
+
+    def create_reminder(
+        self, family_id: str, child_id: str, reminder: dict[str, Any], now_epoch_sec: int | None = None
+    ) -> dict[str, Any]:
+        now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
+        item = _build_reminder(family_id, child_id, reminder, now)
+        ddb_item = {
+            "PK": f"FAMILY#{family_id}#CHILD#{child_id}",
+            "SK": f"REMINDER#{item['reminderId']}",
+            "entityType": "REMINDER",
+            "ttl": int(item["dueEpochSec"]) + 7 * 86400,
+            **item,
+        }
+        self._client.put_item(TableName=self.table_name, Item=_serialize_item(ddb_item))
+        return _normalize_reminder(item)
+
+    def resolve_reminder(
+        self,
+        family_id: str,
+        child_id: str,
+        reminder_id: str,
+        status: str,
+        caregiver_id: str,
+        dose_id: str | None = None,
+        now_epoch_sec: int | None = None,
+    ) -> dict[str, Any]:
+        now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
+        names = {"#s": "status"}
+        values: dict[str, Any] = {
+            ":pending": {"S": "pending"},
+            ":status": {"S": status},
+            ":by": {"S": str(caregiver_id)},
+            ":at": {"S": _iso_utc(now)},
+        }
+        update = "SET #s = :status, resolvedBy = :by, resolvedAt = :at"
+        if dose_id:
+            update += ", doseId = :dose"
+            values[":dose"] = {"S": str(dose_id)}
+        try:
+            resp = self._client.update_item(
+                TableName=self.table_name,
+                Key=_serialize_item(
+                    {"PK": f"FAMILY#{family_id}#CHILD#{child_id}", "SK": f"REMINDER#{reminder_id}"}
+                ),
+                ConditionExpression="attribute_exists(PK) AND #s = :pending",
+                UpdateExpression=update,
+                ExpressionAttributeNames=names,
+                ExpressionAttributeValues=values,
+                ReturnValues="ALL_NEW",
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            current = self._get_item(
+                f"FAMILY#{family_id}#CHILD#{child_id}", f"REMINDER#{reminder_id}"
+            )
+            if current is None:
+                raise KeyError(reminder_id) from exc
+            raise ReminderConflictError(
+                "This reminder was already marked by another caregiver.",
+                str(current.get("status")),
+            ) from exc
+        return _normalize_reminder(_deserialize_item(resp["Attributes"]))
+
+    def consume_cabinet_stock(self, family_id: str, product_id: str, amount: float) -> None:
+        """Best-effort: lower a cabinet item's remaining quantity after a logged dose."""
+        key = _serialize_item({"PK": f"FAMILY#{family_id}", "SK": f"CABINET#{product_id}"})
+        amt = {"N": str(Decimal(str(float(amount))))}
+        try:
+            self._client.update_item(
+                TableName=self.table_name,
+                Key=key,
+                ConditionExpression="attribute_exists(quantityRemaining) AND quantityRemaining >= :amt",
+                UpdateExpression="SET quantityRemaining = quantityRemaining - :amt",
+                ExpressionAttributeValues={":amt": amt},
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+            try:
+                self._client.update_item(
+                    TableName=self.table_name,
+                    Key=key,
+                    ConditionExpression="attribute_exists(quantityRemaining)",
+                    UpdateExpression="SET quantityRemaining = :zero",
+                    ExpressionAttributeValues={":zero": {"N": "0"}},
+                )
+            except ClientError:
+                pass
+
+    def update_cabinet_item(
+        self, family_id: str, product_id: str, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        current = self._get_item(f"FAMILY#{family_id}", f"CABINET#{product_id}")
+        if current is None:
+            raise KeyError(product_id)
+        merged = _normalize_cabinet_item({**_normalize_cabinet_item(current), **changes})
+        self._client.put_item(
+            TableName=self.table_name,
+            Item=_serialize_item(
+                {"PK": f"FAMILY#{family_id}", "SK": f"CABINET#{product_id}", "entityType": "CABINET_ITEM", **merged}
+            ),
+        )
+        return self.list_cabinet(family_id)
 
     def commit_dose(
         self,
@@ -507,6 +782,9 @@ class LedgerClient:
             dose_item["cedarDecision"] = str(dose_record["cedarDecision"])
         if dose_record.get("evalHash") is not None:
             dose_item["evalHash"] = str(dose_record["evalHash"])
+        cabinet_product_id = dose_record.get("cabinetProductId")
+        if cabinet_product_id:
+            dose_item["cabinetProductId"] = str(cabinet_product_id)
 
         state_key = _serialize_item(
             {"PK": f"FAMILY#{family_id}#CHILD#{child_id}", "SK": "STATE#LATEST"}
@@ -572,13 +850,45 @@ class LedgerClient:
                 }
             },
         ]
+        # Stock goes down in the same transaction as the dose, so the two never disagree.
+        # (No floor in the expression: DynamoDB cannot clamp, so reads clamp at 0.)
+        stock_update: dict[str, Any] | None = None
+        if cabinet_product_id and proposed_amount > 0:
+            stock_update = {
+                "Update": {
+                    "TableName": self.table_name,
+                    "Key": _serialize_item(
+                        {"PK": f"FAMILY#{family_id}", "SK": f"CABINET#{cabinet_product_id}"}
+                    ),
+                    "ConditionExpression": "attribute_exists(quantityRemaining)",
+                    "UpdateExpression": "SET quantityRemaining = quantityRemaining - :amt",
+                    "ExpressionAttributeValues": {":amt": {"N": str(Decimal(str(proposed_amount)))}},
+                }
+            }
 
-        try:
+        def _write(items: list[dict[str, Any]]) -> None:
             if _is_moto_client(self._client):
                 with _MOTO_TXN_LOCK:
-                    self._client.transact_write_items(TransactItems=transact_items)
+                    self._client.transact_write_items(TransactItems=items)
             else:
-                self._client.transact_write_items(TransactItems=transact_items)
+                self._client.transact_write_items(TransactItems=items)
+
+        try:
+            try:
+                _write(transact_items + ([stock_update] if stock_update else []))
+            except ClientError as exc:
+                reasons = exc.response.get("CancellationReasons", [])
+                stock_only = (
+                    stock_update is not None
+                    and exc.response.get("Error", {}).get("Code") == "TransactionCanceledException"
+                    and len(reasons) == 4
+                    and reasons[3].get("Code") == "ConditionalCheckFailed"
+                    and all(r.get("Code") in (None, "None") for r in reasons[:3])
+                )
+                if not stock_only:
+                    raise
+                # The bottle has no stock count (or was removed meanwhile): log the dose alone.
+                _write(transact_items)
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code")
             if error_code != "TransactionCanceledException":
@@ -651,7 +961,7 @@ class LedgerClient:
         return self.list_cabinet(family_id)
 
 
-class InMemoryLedgerClient:
+class InMemoryLedgerClient(InMemoryMembershipMixin, InMemoryPushMixin):
     """Thread-safe in-memory mirror of LedgerClient for offline/demo fallback mode."""
 
     def __init__(
@@ -667,6 +977,58 @@ class InMemoryLedgerClient:
         self._doses: dict[tuple[str, str], list[dict[str, Any]]] = {}
         self._idempotency: dict[str, dict[str, Any]] = {}
         self._cabinets: dict[str, dict[str, dict[str, Any]]] = {}
+        self._reminders: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+
+    def create_reminder(
+        self, family_id: str, child_id: str, reminder: dict[str, Any], now_epoch_sec: int | None = None
+    ) -> dict[str, Any]:
+        now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
+        item = _build_reminder(family_id, child_id, reminder, now)
+        with self._lock:
+            self._reminders.setdefault((str(family_id), str(child_id)), {})[item["reminderId"]] = item
+        return _normalize_reminder(item)
+
+    def resolve_reminder(
+        self,
+        family_id: str,
+        child_id: str,
+        reminder_id: str,
+        status: str,
+        caregiver_id: str,
+        dose_id: str | None = None,
+        now_epoch_sec: int | None = None,
+    ) -> dict[str, Any]:
+        now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
+        with self._lock:
+            item = self._reminders.get((str(family_id), str(child_id)), {}).get(str(reminder_id))
+            if item is None:
+                raise KeyError(reminder_id)
+            if item["status"] != "pending":
+                raise ReminderConflictError(
+                    "This reminder was already marked by another caregiver.", item["status"]
+                )
+            item["status"] = status
+            item["resolvedBy"] = str(caregiver_id)
+            item["resolvedAt"] = _iso_utc(now)
+            if dose_id:
+                item["doseId"] = str(dose_id)
+            return _normalize_reminder(item)
+
+    def consume_cabinet_stock(self, family_id: str, product_id: str, amount: float) -> None:
+        with self._lock:
+            item = self._cabinets.get(str(family_id), {}).get(str(product_id))
+            if item is not None and "quantityRemaining" in item:
+                item["quantityRemaining"] = max(0.0, float(item["quantityRemaining"]) - float(amount))
+
+    def update_cabinet_item(
+        self, family_id: str, product_id: str, changes: dict[str, Any]
+    ) -> dict[str, Any]:
+        with self._lock:
+            cab = self._cabinets.get(str(family_id), {})
+            if str(product_id) not in cab:
+                raise KeyError(product_id)
+            cab[str(product_id)] = _normalize_cabinet_item({**cab[str(product_id)], **changes})
+            return self.list_cabinet(family_id)
 
     def upsert_child_profile(
         self,
@@ -754,6 +1116,9 @@ class InMemoryLedgerClient:
                 last_dose_epoch_sec is not None
                 and (now - last_dose_epoch_sec) < self.min_lock_seconds
             )
+            reminders = _visible_reminders(
+                [_normalize_reminder(r) for r in self._reminders.get(key, {}).values()], now
+            )
 
             return {
                 "child": child_profile,
@@ -761,6 +1126,7 @@ class InMemoryLedgerClient:
                 "rolling24hMg": rolling_24h_mg,
                 "rolling24hMgPerKg": rolling_24h_mg_per_kg,
                 "doses": doses,
+                "reminders": reminders,
                 "lastDoseEpochSec": last_dose_epoch_sec,
                 "duplicateWindowActive": duplicate_window_active,
             }
@@ -870,6 +1236,8 @@ class InMemoryLedgerClient:
                 stored_dose["cedarDecision"] = str(dose_record["cedarDecision"])
             if dose_record.get("evalHash") is not None:
                 stored_dose["evalHash"] = str(dose_record["evalHash"])
+            if dose_record.get("cabinetProductId"):
+                stored_dose["cabinetProductId"] = str(dose_record["cabinetProductId"])
 
             self._idempotency[str(idempotency_key)] = {
                 "doseId": dose_id,
@@ -882,6 +1250,8 @@ class InMemoryLedgerClient:
                 "lastIngredient": last_ingredient,
             }
             self._doses.setdefault(key, []).append(stored_dose)
+            if dose_record.get("cabinetProductId"):
+                self.consume_cabinet_stock(family_id, str(dose_record["cabinetProductId"]), proposed_amount)
 
             return {
                 "doseId": dose_id,

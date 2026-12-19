@@ -3,16 +3,19 @@ import * as path from 'node:path';
 import * as cdk from 'aws-cdk-lib';
 import * as apigateway from 'aws-cdk-lib/aws-apigateway';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpUserPoolAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
 import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
@@ -22,10 +25,13 @@ export class MatraGateStack extends cdk.Stack {
   public readonly pwaBucket: s3.Bucket;
   public readonly pwaDistribution: cloudfront.Distribution;
   public readonly apiFunction: lambda.Function;
+  public readonly pushSenderFunction: lambda.Function;
   public readonly httpApi: apigwv2.HttpApi;
   public readonly killSwitchParam: ssm.StringParameter;
   public readonly safetyAuditRule: events.Rule;
   public readonly policyEvaluationErrorAlarm: cloudwatch.Alarm;
+  public readonly userPool: cognito.UserPool;
+  public readonly userPoolClient: cognito.UserPoolClient;
 
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -42,6 +48,48 @@ export class MatraGateStack extends cdk.Stack {
       timeToLiveAttribute: 'ttl',
       encryption: dynamodb.TableEncryption.AWS_MANAGED,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+
+    // 1b. Parent sign-in (REQ-15): Cognito user pool with email sign-in. API Gateway validates the
+    // ID token; the Lambda then checks that the caller is a member of the family in the request.
+    this.userPool = new cognito.UserPool(this, 'MatraGateParents', {
+      userPoolName: 'MatraGateParents',
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      standardAttributes: { email: { required: true, mutable: true } },
+      passwordPolicy: {
+        minLength: 10,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    this.userPoolClient = this.userPool.addClient('MatraGatePwaClient', {
+      userPoolClientName: 'MatraGatePwa',
+      generateSecret: false,
+      authFlows: { userPassword: true, userSrp: true },
+      preventUserExistenceErrors: true,
+      idTokenValidity: cdk.Duration.hours(1),
+      refreshTokenValidity: cdk.Duration.days(30),
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG2',
+      reason:
+        'Parents sign in at 2 AM to check a dose; MFA is offered as a later opt-in rather than forced. Accounts only hold their own family records.',
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG8',
+      reason:
+        'The Plus feature plan is paid per active user; the hackathon stack stays on Essentials with a strong password policy. Revisit before public launch.',
+    });
+    cdk.Validations.of(this.userPool).acknowledge({
+      id: 'AwsSolutions-COG3',
+      reason:
+        'Cognito threat protection (Plus plan) is a paid feature; the hackathon stack keeps zero idle cost. Revisit before public launch.',
     });
 
     // 2. Centralized S3 access-log sink bucket (for ScanBucket, PwaBucket, and CloudFront)
@@ -250,6 +298,7 @@ export class MatraGateStack extends cdk.Stack {
         USE_AWS_POLLY: 'true',
         USE_AWS_EVENTBRIDGE: 'true',
         MIN_LOCK_SECONDS: '300',
+        MATRAGATE_AUTH_REQUIRED: 'true',
         POWERTOOLS_SERVICE_NAME: 'matragate',
         LOG_LEVEL: 'INFO',
       },
@@ -270,6 +319,116 @@ export class MatraGateStack extends cdk.Stack {
       reason:
         'Wildcard permissions are strictly scoped to AWS actions without resource-level ARNs (X-Ray PutTraceSegments/PutTelemetryRecords, Textract DetectDocumentText, Polly SynthesizeSpeech), Bedrock foundation-model/inference-profile patterns, and ScanBucket object keys.',
     });
+
+    // 6b. Reminder push notifications (REQ-16): EventBridge Scheduler fires a one-time
+    // schedule per reminder; the sender Lambda re-reads the reminder and sends Web Push.
+    // The VAPID private key is a SecureString the operator creates (never in code):
+    //   python3 scripts/generate_vapid_keys.py
+    const vapidPrivateKeyParamName = '/matragate/prod/vapid-private-key';
+    const vapidSubject: string =
+      this.node.tryGetContext('vapidSubject') ?? 'mailto:matragate-alerts@example.invalid';
+
+    const pushLogGroup = new logs.LogGroup(this, 'MatraGatePushSenderLogGroup', {
+      retention: logs.RetentionDays.TWO_WEEKS,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
+    const pushRole = new iam.Role(this, 'MatraGatePushSenderRole', {
+      assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
+      description: 'Least-privilege role for the MATRAGATE reminder push sender',
+    });
+    pushLogGroup.grantWrite(pushRole);
+    pushRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'XRayTracingAccess',
+        actions: ['xray:PutTraceSegments', 'xray:PutTelemetryRecords'],
+        resources: ['*'],
+      }),
+    );
+    pushRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ReadVapidPrivateKey',
+        actions: ['ssm:GetParameter'],
+        resources: [
+          `arn:aws:ssm:${this.region}:${this.account}:parameter${vapidPrivateKeyParamName}`,
+        ],
+      }),
+    );
+
+    this.pushSenderFunction = new lambda.Function(this, 'MatraGatePushSenderFunction', {
+      functionName: 'MatraGatePushSenderFunction',
+      runtime: lambda.Runtime.PYTHON_3_12,
+      architecture: lambda.Architecture.ARM_64,
+      handler: hasDistLambda ? 'push_app.handler' : 'index.handler',
+      code: lambda.Code.fromAsset(hasDistLambda ? distLambdaPath : fallbackLambdaPath),
+      role: pushRole,
+      logGroup: pushLogGroup,
+      memorySize: 256,
+      timeout: cdk.Duration.seconds(30),
+      tracing: lambda.Tracing.ACTIVE,
+      environment: {
+        LEDGER_TABLE_NAME: this.ledgerTable.tableName,
+        VAPID_PRIVATE_KEY_PARAM: vapidPrivateKeyParamName,
+        VAPID_SUBJECT: vapidSubject,
+        POWERTOOLS_SERVICE_NAME: 'matragate-push',
+        LOG_LEVEL: 'INFO',
+      },
+    });
+    this.ledgerTable.grantReadWriteData(this.pushSenderFunction);
+
+    cdk.Validations.of(this.pushSenderFunction).acknowledge({
+      id: 'AwsSolutions-L1',
+      reason: 'Python 3.12 (ARM64) matches the shared MATRAGATE Lambda bundle.',
+    });
+    cdk.Validations.of(pushRole).acknowledge({
+      id: 'AwsSolutions-IAM5',
+      reason:
+        'Wildcards are limited to X-Ray actions without resource-level ARNs and the ledger table index grant.',
+    });
+
+    const reminderScheduleGroup = new scheduler.CfnScheduleGroup(this, 'ReminderScheduleGroup', {
+      name: 'matragate-reminders',
+    });
+    const schedulerRole = new iam.Role(this, 'ReminderSchedulerRole', {
+      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', {
+        conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+      }),
+      description: 'Lets EventBridge Scheduler invoke only the reminder push sender',
+    });
+    schedulerRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'InvokePushSenderOnly',
+        actions: ['lambda:InvokeFunction'],
+        resources: [this.pushSenderFunction.functionArn],
+      }),
+    );
+
+    this.apiFunction.addEnvironment('REMINDER_SCHEDULE_GROUP', reminderScheduleGroup.name!);
+    this.apiFunction.addEnvironment('REMINDER_SENDER_ARN', this.pushSenderFunction.functionArn);
+    this.apiFunction.addEnvironment('REMINDER_SCHEDULER_ROLE_ARN', schedulerRole.roleArn);
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ScheduleReminderPushes',
+        actions: ['scheduler:CreateSchedule', 'scheduler:DeleteSchedule'],
+        resources: [
+          `arn:aws:scheduler:${this.region}:${this.account}:schedule/matragate-reminders/*`,
+        ],
+      }),
+    );
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'NotifyPartnerOfLoggedDose',
+        actions: ['lambda:InvokeFunction'],
+        resources: [this.pushSenderFunction.functionArn],
+      }),
+    );
+    lambdaRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'PassSchedulerRole',
+        actions: ['iam:PassRole'],
+        resources: [schedulerRole.roleArn],
+        conditions: { StringEquals: { 'iam:PassedToService': 'scheduler.amazonaws.com' } },
+      }),
+    );
 
     // 7. HTTP API Gateway with CORS, stage access logging, throttling, and all OpenAPI routes
     const apiAccessLogGroup = new logs.LogGroup(
@@ -292,6 +451,7 @@ export class MatraGateStack extends cdk.Stack {
           apigwv2.CorsHttpMethod.GET,
           apigwv2.CorsHttpMethod.POST,
           apigwv2.CorsHttpMethod.PUT,
+          apigwv2.CorsHttpMethod.PATCH,
           apigwv2.CorsHttpMethod.DELETE,
           apigwv2.CorsHttpMethod.OPTIONS,
         ],
@@ -318,11 +478,25 @@ export class MatraGateStack extends cdk.Stack {
       this.apiFunction,
     );
 
+    const parentAuthorizer = new HttpUserPoolAuthorizer('ParentAuthorizer', this.userPool, {
+      userPoolClients: [this.userPoolClient],
+    });
+
     const routeDefinitions: Array<{
       path: string;
       methods: apigwv2.HttpMethod[];
+      isPublic?: boolean;
     }> = [
-      { path: '/v1/health', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/v1/health', methods: [apigwv2.HttpMethod.GET], isPublic: true },
+      { path: '/v1/me', methods: [apigwv2.HttpMethod.GET] },
+      { path: '/v1/families', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/families/{familyId}/invites', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/invites/{code}/accept', methods: [apigwv2.HttpMethod.POST] },
+      { path: '/v1/families/{familyId}/push-subscriptions', methods: [apigwv2.HttpMethod.POST] },
+      {
+        path: '/v1/families/{familyId}/push-subscriptions/{subscriptionId}',
+        methods: [apigwv2.HttpMethod.DELETE],
+      },
       {
         path: '/v1/families/{familyId}/children/{childId}',
         methods: [apigwv2.HttpMethod.PUT],
@@ -337,8 +511,21 @@ export class MatraGateStack extends cdk.Stack {
       },
       {
         path: '/v1/families/{familyId}/cabinet/{productId}',
-        methods: [apigwv2.HttpMethod.DELETE],
+        methods: [apigwv2.HttpMethod.PATCH, apigwv2.HttpMethod.DELETE],
       },
+      {
+        path: '/v1/families/{familyId}/cabinet/scan',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/v1/families/{familyId}/children/{childId}/reminders',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      {
+        path: '/v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve',
+        methods: [apigwv2.HttpMethod.POST],
+      },
+      { path: '/v1/catalog', methods: [apigwv2.HttpMethod.GET], isPublic: true },
       { path: '/v1/evaluate', methods: [apigwv2.HttpMethod.POST] },
       { path: '/v1/doses/commit', methods: [apigwv2.HttpMethod.POST] },
     ];
@@ -348,13 +535,16 @@ export class MatraGateStack extends cdk.Stack {
         path: def.path,
         methods: def.methods,
         integration: lambdaIntegration,
+        ...(def.isPublic ? {} : { authorizer: parentAuthorizer }),
       });
-      for (const route of routes) {
-        cdk.Validations.of(route).acknowledge({
-          id: 'AwsSolutions-APIG4',
-          reason:
-            'MATRAGATE household PWA uses frictionless familyId/caregiverId access without Cognito login; dose commits are guarded by Cedar authorization, HMAC-signed evalTokens, and DynamoDB conditional locking.',
-        });
+      if (def.isPublic) {
+        for (const route of routes) {
+          cdk.Validations.of(route).acknowledge({
+            id: 'AwsSolutions-APIG4',
+            reason:
+              'Public, read-only, family-agnostic routes (health check and the curated medicine catalog) hold no family data.',
+          });
+        }
       }
     }
 
@@ -433,6 +623,20 @@ export class MatraGateStack extends cdk.Stack {
       value: `https://${this.pwaDistribution.distributionDomainName}`,
       description: 'CloudFront HTTPS URL for MATRAGATE PWA',
     });
+    new cdk.CfnOutput(this, 'PwaBucketName', {
+      value: this.pwaBucket.bucketName,
+      description: 'Upload the built PWA here: aws s3 sync web/dist s3://<PwaBucketName> --delete',
+    });
+    new cdk.CfnOutput(this, 'PwaDistributionId', {
+      value: this.pwaDistribution.distributionId,
+      description: 'Invalidate after each upload: aws cloudfront create-invalidation --paths "/*"',
+    });
+    new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });
+    new cdk.CfnOutput(this, 'UserPoolClientId', {
+      value: this.userPoolClient.userPoolClientId,
+      description: 'Set as VITE_COGNITO_CLIENT_ID when building the PWA',
+    });
+
     new cdk.CfnOutput(this, 'LedgerTableName', {
       value: this.ledgerTable.tableName,
     });

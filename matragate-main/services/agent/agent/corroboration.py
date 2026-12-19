@@ -44,29 +44,51 @@ def _canonicalize_with_aliases(raw_name: str, salt_aliases: dict[str, list[str]]
     return None
 
 
-def _extract_numeric_tokens(textract_lines: list[str]) -> list[float]:
-    """Extract numeric values from raw Textract lines (handles '120mg/5ml', '0.4 mg', etc.)."""
-    numbers: list[float] = []
-    for line in textract_lines:
-        for match in re.finditer(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)(?![a-z0-9.])|(?<=\b)(\d+(?:\.\d+)?)(?=\s*(?:mg|ml|mcg|g|%))", line.lower()):
-            num_str = match.group(1) or match.group(2)
-            if num_str:
-                try:
-                    numbers.append(float(num_str))
-                except ValueError:
-                    continue
-        # Also handle tokens like '120mg/5ml' or '100mg/ml' directly
-        for match in re.finditer(r"(\d+(?:\.\d+)?)\s*(?:mg|ml)", line.lower()):
-            try:
-                numbers.append(float(match.group(1)))
-            except ValueError:
-                continue
-    return numbers
+# Numbers printed after these markers are prices, batch codes or dates, never strengths.
+_NOISE_MARKER_RE = re.compile(
+    r"(?:\bm\.?\s*r\.?\s*p\b|\brs\b\.?|\u20b9|\binr\b|\bprice\b|\bbatch\b|\bb\.?\s*no\b"
+    r"|\bmfg\b|\bmfd\b|\bmanufactured\b|\bexp\b|\bexpiry\b|\buse\s+before\b|\blic\b)",
+    re.IGNORECASE,
+)
+# "Each ml contains", "Each 5 ml contains", "Each 5ml of suspension contains"
+_COMPOSITION_HEADER_RE = re.compile(
+    r"\beach\s+(?:(\d+(?:\.\d+)?)\s*)?ml\b.*?\bcontains?\b", re.IGNORECASE
+)
+# A strength is a number immediately followed by "mg", optionally "/ml" or "/5 ml".
+# Bare volumes ("15 ml") and bare numbers never count as strengths.
+_STRENGTH_RE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*mg\b(?:\s*(?:/|per)\s*(\d+(?:\.\d+)?)?\s*ml\b)?",
+    re.IGNORECASE,
+)
 
 
-def _has_5ml_context(textract_corpus_raw: str) -> bool:
-    """Return True if raw Textract OCR mentions a 5 mL basis ('5 ml', '5ml', '/5ml', '/5 ml')."""
-    return bool(re.search(r"(?:^|[^0-9.])5(?:\.0+)?\s*ml\b", textract_corpus_raw.lower()))
+def _strip_noise(line: str) -> str:
+    """Cut a raw OCR line at the first price/batch/date marker."""
+    match = _NOISE_MARKER_RE.search(line)
+    return line[: match.start()] if match else line
+
+
+def _strength_tokens(line: str) -> list[tuple[int, float, float | None]]:
+    """Return (position, mg value, inline mL basis or None) for each mg strength on a line."""
+    tokens: list[tuple[int, float, float | None]] = []
+    for match in _STRENGTH_RE.finditer(line):
+        try:
+            value = float(match.group(1))
+        except ValueError:
+            continue
+        basis: float | None = None
+        if match.group(0).lower().rstrip().endswith("ml"):
+            basis = float(match.group(2)) if match.group(2) else 1.0
+        tokens.append((match.start(), value, basis))
+    return tokens
+
+
+def _salt_positions(line_norm: str, candidates: list[str]) -> list[int]:
+    positions: list[int] = []
+    for cand in candidates:
+        for m in re.finditer(rf"(?:^|\s){re.escape(cand)}(?=\s|$)", line_norm):
+            positions.append(m.start())
+    return sorted(positions)
 
 
 def _extract_mg_per_unit(ing: dict[str, Any]) -> float | None:
@@ -98,19 +120,74 @@ def _find_matching_salt_token(
 def _find_matching_strength_token(
     mg_per_unit: float,
     formulation: str,
-    textract_numbers: list[float],
-    textract_corpus_raw: str,
+    textract_lines: list[str],
+    salt_candidates: list[str],
+    other_salt_candidates: list[str],
 ) -> str | None:
-    """Check if mg_per_unit (or mg/5mL equivalent when 5 ml is printed) is corroborated by Textract."""
-    for num in textract_numbers:
-        if math.isclose(num, mg_per_unit, rel_tol=1e-4, abs_tol=1e-3):
-            return f"{num:g}"
+    """Find the printed strength that belongs to this salt and matches Nova's mg per unit.
 
-    if formulation in ("drops", "syrup", "suspension") and _has_5ml_context(textract_corpus_raw):
-        per_5ml = mg_per_unit * 5.0
-        for num in textract_numbers:
-            if math.isclose(num, per_5ml, rel_tol=1e-4, abs_tol=1e-3):
-                return f"{num:g}mg/5ml"
+    A strength only counts when the number and "mg" sit on the same OCR line as the salt
+    name, or on the line directly after the salt name inside an "Each ... ml contains"
+    composition block. Text after MRP / Rs / Batch / Mfg / Exp is ignored, and bare
+    volumes such as "15 ml" are never strengths. This stops a price ("M.R.P. Rs. 120")
+    or a bottle size ("15 ml") from corroborating a misread concentration.
+    """
+    is_liquid = formulation in ("drops", "syrup", "suspension")
+    cleaned = [_strip_noise(str(line)) for line in textract_lines]
+    normalized = [_normalize_text(line) for line in cleaned]
+    cands = sorted({c for c in salt_candidates if c}, key=len, reverse=True)
+    others = sorted({c for c in other_salt_candidates if c}, key=len, reverse=True)
+
+    block_basis: float | None = None
+    for idx, raw in enumerate(cleaned):
+        header = _COMPOSITION_HEADER_RE.search(raw)
+        if header:
+            block_basis = float(header.group(1)) if header.group(1) else 1.0
+
+        name_positions = _salt_positions(normalized[idx], cands)
+        if not name_positions:
+            continue
+
+        tokens = _strength_tokens(raw)
+        chosen: tuple[int, float, float | None] | None = None
+        if tokens:
+            # Map the salt's position in normalized text back onto the raw line roughly by
+            # preferring the first strength after the name, else the last one before it.
+            raw_lower = raw.lower()
+            hits = [
+                m.start()
+                for c in cands
+                for m in [re.search(rf"\b{re.escape(c.split(' ')[0])}\b", raw_lower)]
+                if m
+            ]
+            name_raw_pos = min(hits, default=0)
+            after = [t for t in tokens if t[0] >= name_raw_pos]
+            chosen = after[0] if after else tokens[-1]
+        elif block_basis is not None and idx + 1 < len(cleaned):
+            nxt_tokens = _strength_tokens(cleaned[idx + 1])
+            if nxt_tokens and not _salt_positions(normalized[idx + 1], others + cands):
+                chosen = nxt_tokens[0]
+
+        if chosen is None:
+            continue
+
+        _, value, inline_basis = chosen
+        if not is_liquid:
+            if inline_basis is None and math.isclose(value, mg_per_unit, rel_tol=1e-4, abs_tol=1e-3):
+                return f"{value:g}"
+            continue
+
+        basis = inline_basis if inline_basis is not None else block_basis
+        if basis is None:
+            # Unknown basis: only a per-mL reading is acceptable, because reading it per mL
+            # can only overstate the concentration (fail-safe), never understate it.
+            if math.isclose(value, mg_per_unit, rel_tol=1e-4, abs_tol=1e-3):
+                return f"{value:g}"
+            continue
+        if basis <= 0:
+            continue
+        if math.isclose(value / basis, mg_per_unit, rel_tol=1e-4, abs_tol=1e-3):
+            return f"{value:g}" if basis == 1.0 else f"{value:g}mg/{basis:g}ml"
 
     return None
 
@@ -152,7 +229,6 @@ def corroborate_extraction(
 
     textract_corpus_raw = "\n".join(str(line) for line in (textract_lines or []))
     textract_norm = _normalize_text(textract_corpus_raw)
-    textract_numbers = _extract_numeric_tokens(textract_lines or [])
 
     matched_tokens: list[str] = []
     normalized_ingredients: list[dict[str, Any]] = []
@@ -188,8 +264,19 @@ def corroborate_extraction(
 
         strength_token: str | None = None
         if mg_per_unit is not None:
+            own = [canonical, *salt_aliases.get(canonical, []), raw_name]
+            others = [
+                alias
+                for other, aliases in salt_aliases.items()
+                if other != canonical
+                for alias in (other, *aliases)
+            ]
             strength_token = _find_matching_strength_token(
-                mg_per_unit, formulation, textract_numbers, textract_corpus_raw
+                mg_per_unit,
+                formulation,
+                list(textract_lines or []),
+                [_normalize_text(c) for c in own if c],
+                [_normalize_text(c) for c in others if c],
             )
             if strength_token:
                 matched_tokens.append(strength_token)

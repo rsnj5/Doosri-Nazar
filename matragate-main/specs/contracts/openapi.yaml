@@ -11,10 +11,14 @@ servers:
       apiId:
         default: local
 
+security:
+  - parentJwt: []
+
 paths:
   /v1/health:
     get:
       operationId: getHealth
+      security: []
       summary: Stack health, SSM kill-switch status, and formal proof digest
       responses:
         "200":
@@ -129,7 +133,12 @@ paths:
                 $ref: "#/components/schemas/CabinetResponse"
     post:
       operationId: addCabinetItem
-      summary: Save a verified medicine bottle/strip into the shared Home Medicine Cabinet (REQ-13)
+      summary: Add a medicine to the shared Home Medicine Cabinet (REQ-13)
+      description: >
+        Three forms. A cabinetToken (from EvaluateResponse.cabinetOffer after a verified label scan)
+        stores the item with source "label". A catalogProductId stores the curated catalog composition
+        with source "manual". A full CabinetItemInput is accepted for compatibility and is always stored
+        as "manual": the server never marks a hand-entered composition as verified from the label.
       parameters:
         - $ref: "#/components/parameters/FamilyId"
       requestBody:
@@ -137,7 +146,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CabinetItemInput"
+              oneOf:
+                - $ref: "#/components/schemas/CabinetTokenAdd"
+                - $ref: "#/components/schemas/CabinetCatalogAdd"
+                - $ref: "#/components/schemas/CabinetItemInput"
       responses:
         "200":
           description: Updated cabinet and recomputed shelf hazards
@@ -145,8 +157,178 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CabinetResponse"
+        "403":
+          description: INVALID_CABINET_TOKEN (forged, expired, or issued for another family)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/families/{familyId}/cabinet/scan:
+    post:
+      operationId: scanToCabinet
+      summary: '"Scan my cabinet": verify a label (no dose) and add it with source "label"'
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [addedBy]
+              properties:
+                imageBase64:
+                  type: string
+                demoScenarioId:
+                  type: string
+                addedBy:
+                  type: string
+      responses:
+        "200":
+          description: Item added; the response carries addedItem
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CabinetResponse"
+        "422":
+          description: UNVERIFIABLE_LABEL; nothing added. Carries candidates for the manual picker.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ErrorResponse"
+                  - type: object
+                    properties:
+                      candidates:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/IdentificationCandidate"
+
+  /v1/families/{familyId}/children/{childId}/reminders:
+    post:
+      operationId: createReminder
+      summary: Set a next-dose reminder (due within 48 h, never before the minimum gap)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - $ref: "#/components/parameters/ChildId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReminderInput"
+      responses:
+        "201":
+          description: Reminder created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          description: >
+            INVALID_DUE_AT, INVALID_AMOUNT, or TOO_EARLY (the response then carries earliestAt,
+            the first time the minimum gap allows for the medicine's ingredients)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve:
+    post:
+      operationId: resolveReminder
+      summary: Mark a reminder "given" (must reference a logged dose) or "skipped" (not given)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - $ref: "#/components/parameters/ChildId"
+        - name: reminderId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, caregiverId]
+              properties:
+                status:
+                  type: string
+                  enum: [given, skipped]
+                caregiverId:
+                  type: string
+                doseId:
+                  type: string
+                  description: Required for "given"; the dose must already be in the ledger.
+      responses:
+        "200":
+          description: Resolved reminder
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Reminder"
+        "400":
+          description: DOSE_NOT_LOGGED
+        "404":
+          description: Reminder not found
+        "409":
+          description: ALREADY_RESOLVED (the other parent resolved it first)
+
+  /v1/catalog:
+    get:
+      operationId: searchCatalog
+      security: []
+      summary: Curated catalog list, or spelling-tolerant search with ?q= ("dollo 650" finds Dolo 650)
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 80
+      responses:
+        "200":
+          description: Matching products (numbers in q must match exactly)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [products]
+                properties:
+                  products:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CatalogProduct"
 
   /v1/families/{familyId}/cabinet/{productId}:
+    patch:
+      operationId: updateCabinetItem
+      summary: Update expiry or stock (restock) of a cabinet item
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - name: productId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CabinetStockEdit"
+      responses:
+        "200":
+          description: Updated cabinet and recomputed shelf hazards
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CabinetResponse"
+        "404":
+          description: Not in this family's cabinet
     delete:
       operationId: removeCabinetItem
       summary: Remove a finished/discarded medicine from the Home Medicine Cabinet (REQ-13)
@@ -166,7 +348,213 @@ paths:
               schema:
                 $ref: "#/components/schemas/CabinetResponse"
 
+  /v1/me:
+    get:
+      operationId: getMe
+      summary: Signed-in parent and the families they belong to (REQ-15)
+      security:
+        - parentJwt: []
+      responses:
+        "200":
+          description: Caller identity and family memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [userId, families]
+                properties:
+                  userId:
+                    type: string
+                  email:
+                    type: string
+                  families:
+                    type: array
+                    items:
+                      type: object
+                      required: [familyId]
+                      properties:
+                        familyId:
+                          type: string
+                        role:
+                          type: string
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /v1/families:
+    post:
+      operationId: createFamily
+      summary: Create a new family; the caller becomes its owner (REQ-15)
+      security:
+        - parentJwt: []
+      responses:
+        "201":
+          description: Family created with a server-generated id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [familyId]
+                properties:
+                  familyId:
+                    type: string
+                  member:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /v1/families/{familyId}/invites:
+    post:
+      operationId: createInvite
+      summary: One-time, 48-hour invite code so the other parent can join this family (REQ-15)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      responses:
+        "201":
+          description: Invite created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, familyId, expiresAt]
+                properties:
+                  code:
+                    type: string
+                  familyId:
+                    type: string
+                  expiresAt:
+                    type: integer
+                    description: Unix epoch seconds
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
+  /v1/invites/{code}/accept:
+    post:
+      operationId: acceptInvite
+      summary: Join a family with an invite code; each code works once (REQ-15)
+      security:
+        - parentJwt: []
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 6
+            maxLength: 32
+      responses:
+        "200":
+          description: Joined the family
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [familyId]
+                properties:
+                  familyId:
+                    type: string
+                  member:
+                    type: object
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: INVITE_INVALID (unknown, used or expired)
+
+  /v1/families/{familyId}/push-subscriptions:
+    post:
+      operationId: savePushSubscription
+      summary: Subscribe this phone to next-dose reminder notifications (Web Push, REQ-16)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subscription]
+              properties:
+                subscription:
+                  description: PushSubscription.toJSON() from the browser; endpoint must be https
+                  type: object
+                  required: [endpoint, keys]
+                  properties:
+                    endpoint:
+                      type: string
+                      format: uri
+                      maxLength: 1024
+                    keys:
+                      type: object
+                      required: [p256dh, auth]
+                      properties:
+                        p256dh:
+                          type: string
+                        auth:
+                          type: string
+      responses:
+        "201":
+          description: Saved (the same phone subscribing again replaces its earlier entry)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscriptionId, familyId, userId]
+                properties:
+                  subscriptionId:
+                    type: string
+                  familyId:
+                    type: string
+                  userId:
+                    type: string
+        "400":
+          description: INVALID_SUBSCRIPTION
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
+  /v1/families/{familyId}/push-subscriptions/{subscriptionId}:
+    delete:
+      operationId: deletePushSubscription
+      summary: Stop reminder notifications on a phone (REQ-16)
+      security:
+        - parentJwt: []
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+        - name: subscriptionId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{32}$"
+      responses:
+        "200":
+          description: Removed
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/NotAFamilyMember"
+
 components:
+  securitySchemes:
+    parentJwt:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Cognito ID token of a signed-in parent. Required on every route except
+        /v1/health and /v1/catalog in the deployed stack. Family-scoped routes
+        also require the caller to be a member of that family (403 NOT_A_FAMILY_MEMBER).
+  responses:
+    Unauthenticated:
+      description: UNAUTHENTICATED (no or invalid sign-in token)
+    NotAFamilyMember:
+      description: NOT_A_FAMILY_MEMBER (signed in, but not a parent in this family)
   parameters:
     FamilyId:
       name: familyId
@@ -262,10 +650,64 @@ components:
           type: object
           additionalProperties:
             type: number
+        cabinetProductId:
+          type: string
+          description: Cabinet item whose stock this dose lowered, if any
+
+    ReminderInput:
+      type: object
+      required: [dueAt, proposedAmount, proposedUnit, createdBy]
+      properties:
+        dueAt:
+          type: string
+          format: date-time
+        proposedAmount:
+          type: number
+          exclusiveMinimum: 0
+        proposedUnit:
+          type: string
+          enum: [ml, tablet]
+        createdBy:
+          type: string
+        cabinetProductId:
+          type: string
+        displayName:
+          type: string
+        note:
+          type: string
+
+    Reminder:
+      allOf:
+        - $ref: "#/components/schemas/ReminderInput"
+        - type: object
+          required: [reminderId, dueEpochSec, displayName, createdAt, status]
+          properties:
+            reminderId:
+              type: string
+            dueEpochSec:
+              type: integer
+            createdAt:
+              type: string
+              format: date-time
+            status:
+              type: string
+              enum: [pending, given, skipped]
+            resolvedBy:
+              type: string
+            resolvedAt:
+              type: string
+              format: date-time
+            doseId:
+              type: string
+            pushScheduled:
+              type: boolean
+              description: >
+                Only on create. True when a one-time push to the family's subscribed
+                phones was scheduled for dueAt (REQ-16); false means in-app only.
 
     LedgerResponse:
       type: object
-      required: [child, stateVersion, rolling24hMg, rolling24hMgPerKg, doses]
+      required: [child, stateVersion, rolling24hMg, rolling24hMgPerKg, doses, reminders, nextEligibleAt]
       properties:
         child:
           $ref: "#/components/schemas/ChildProfile"
@@ -284,6 +726,16 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/DoseRecord"
+        reminders:
+          type: array
+          items:
+            $ref: "#/components/schemas/Reminder"
+        nextEligibleAt:
+          type: object
+          description: Earliest time each dose-ruled ingredient may be given again (minimum gap only)
+          additionalProperties:
+            type: ["string", "null"]
+            format: date-time
 
     EvaluateRequest:
       type: object
@@ -305,6 +757,12 @@ components:
             - cpm_pe_stacking_under4
             - cut_blister_dolo650
             - safe_syrup_5ml
+        cabinetProductId:
+          type: string
+          description: Check a medicine already in the family cabinet (identificationSource "cabinet")
+        confirmedProductId:
+          type: string
+          description: Catalog product the parent picked and confirmed (identificationSource "parent_confirmed")
         proposedAmount:
           type: number
           exclusiveMinimum: 0
@@ -353,6 +811,15 @@ components:
                 type: number
               proposedDoseMg:
                 type: number
+        identificationSource:
+          type: string
+          enum: [label, cabinet, parent_confirmed, unidentified]
+        identificationLabel:
+          type: string
+          description: '"Verified from label", "Matched to your cabinet", "Confirmed by you" or "Not identified"'
+        cabinetItemSource:
+          type: string
+          enum: [label, manual]
 
     PkSummary:
       type: object
@@ -380,6 +847,44 @@ components:
           type: number
         hoursSinceLastPcm:
           type: ["number", "null"]
+        ibuSingleMgPerKg:
+          type: number
+        ibu24hProjectedMgPerKg:
+          type: number
+        ibuSingleCapMgPerKg:
+          type: number
+        ibu24hCapMgPerKg:
+          type: number
+        hoursSinceLastIbu:
+          type: ["number", "null"]
+        uncheckedIngredients:
+          type: array
+          description: Active ingredients with no MATRAGATE dose rule. Non-empty means NO_DOSE_RULE ("Not checked — ask a pharmacist").
+          items:
+            type: string
+        antihistamines:
+          type: object
+          description: >
+            Cetirizine/levocetirizine checks (REQ-17), keyed by ingredient. Limits are by age band
+            from product labels; null limits mean under 2 years (ask a doctor).
+          additionalProperties:
+            type: object
+            required: [singleMg, projected24hMg, singleMaxMg, max24hMg, minGapHours, hoursSinceLast]
+            properties:
+              singleMg:
+                type: number
+              projected24hMg:
+                type: number
+              singleMaxMg:
+                type: ["number", "null"]
+              max24hMg:
+                type: ["number", "null"]
+              minGapHours:
+                type: ["integer", "null"]
+              hoursSinceLast:
+                type: ["number", "null"]
+              notBelowAgeMonths:
+                type: integer
         cedarContext:
           type: object
           description: Exact payload conforming to specs/contracts/pk-context.schema.json
@@ -433,12 +938,19 @@ components:
               - SINGLE_DOSE_EXCEEDED
               - CUMULATIVE_24H_LIMIT
               - MIN_INTERVAL_VIOLATED
+              - PCM_IBU_SWITCH_NEEDS_ADVICE
               - UNDER_4_RESTRICTED_FDC
               - UNDER_6M_IBUPROFEN
+              - UNDER_3M_DOCTOR_REQUIRED
               - UNVERIFIABLE_LABEL
               - UNSAFE_TABLET_SPLIT
               - KILL_SWITCH_ACTIVE
               - DUPLICATE_CAREGIVER_WINDOW
+              - NO_DOSE_RULE
+              - ANTIHISTAMINE_UNDER_2Y
+              - ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED
+              - ANTIHISTAMINE_24H_LIMIT
+              - ANTIHISTAMINE_MIN_INTERVAL
         cedarPoliciesTriggered:
           type: array
           items:
@@ -461,10 +973,122 @@ components:
         expectedVersion:
           type: integer
           minimum: 0
+        identificationCandidates:
+          type: array
+          description: Short list for the picker when the medicine could not be identified (cabinet first)
+          items:
+            $ref: "#/components/schemas/IdentificationCandidate"
+        cabinetOffer:
+          description: Offered only after a label-verified scan of a product not yet in the cabinet
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [candidate, cabinetToken]
+              properties:
+                candidate:
+                  type: object
+                  description: The item as it would be stored (same fields as CabinetItemInput, without addedBy) plus composition text
+                  required: [productId, displayName, formulation, ingredients, composition]
+                  properties:
+                    productId:
+                      type: string
+                    displayName:
+                      type: string
+                    formulation:
+                      type: string
+                      enum: [drops, syrup, suspension, tablet]
+                    ingredients:
+                      type: array
+                      items:
+                        type: object
+                    composition:
+                      type: string
+                    expiry:
+                      type: string
+                    packSize:
+                      type: number
+                cabinetToken:
+                  type: string
+                  description: HMAC-signed, family-bound, 24 h; POST it to /cabinet to add as "label"
         disclaimer:
           type: string
         awsProof:
           $ref: "#/components/schemas/AwsProof"
+
+    IdentificationCandidate:
+      type: object
+      required: [productId, displayName, formulation, composition, source]
+      properties:
+        productId:
+          type: string
+        displayName:
+          type: string
+        formulation:
+          type: string
+        composition:
+          type: string
+        source:
+          type: string
+          enum: [cabinet, catalog]
+
+    CatalogProduct:
+      type: object
+      required: [productId, displayName, formulation, composition, ingredients, containsCpmPeFdc]
+      properties:
+        productId:
+          type: string
+        displayName:
+          type: string
+        formulation:
+          type: string
+        composition:
+          type: string
+        ingredients:
+          type: array
+          items:
+            type: object
+        containsCpmPeFdc:
+          type: boolean
+        restrictedUnderMonths:
+          type: ["integer", "null"]
+
+    CabinetStockEdit:
+      type: object
+      properties:
+        expiry:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        quantityRemaining:
+          type: number
+          minimum: 0
+        packSize:
+          type: number
+          minimum: 0
+        lowStockThreshold:
+          type: number
+          minimum: 0
+
+    CabinetTokenAdd:
+      allOf:
+        - $ref: "#/components/schemas/CabinetStockEdit"
+        - type: object
+          required: [cabinetToken, addedBy]
+          properties:
+            cabinetToken:
+              type: string
+            addedBy:
+              type: string
+
+    CabinetCatalogAdd:
+      allOf:
+        - $ref: "#/components/schemas/CabinetStockEdit"
+        - type: object
+          required: [catalogProductId, addedBy]
+          properties:
+            catalogProductId:
+              type: string
+            addedBy:
+              type: string
 
     CommitDoseRequest:
       type: object
@@ -552,16 +1176,37 @@ components:
                 type: number
         addedBy:
           type: string
+        adultFormulation:
+          type: boolean
+        splittable:
+          type: boolean
+        expiry:
+          type: string
+          pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        packSize:
+          type: number
+        quantityRemaining:
+          type: number
+        quantityUnit:
+          type: string
+          enum: [ml, tablet]
+        lowStockThreshold:
+          type: number
 
     CabinetItem:
       allOf:
         - $ref: "#/components/schemas/CabinetItemInput"
         - type: object
-          required: [addedAt]
+          required: [addedAt, source]
           properties:
             addedAt:
               type: string
               format: date-time
+            source:
+              type: string
+              enum: [label, manual]
+              description: '"label" only when added from a verified scan; shown as "Added manually, not verified from label" otherwise'
+
 
     CabinetHazard:
       type: object
@@ -573,6 +1218,9 @@ components:
             - CONCENTRATION_MIXUP_RISK
             - HIDDEN_PARACETAMOL_STACKING_RISK
             - UNDER_4_RESTRICTED_ITEM_ON_SHELF
+            - EXPIRED_ON_SHELF
+            - EXPIRING_SOON
+            - LOW_STOCK
         severity:
           type: string
           enum: [HIGH, MEDIUM]
@@ -597,3 +1245,5 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CabinetHazard"
+        addedItem:
+          $ref: "#/components/schemas/CabinetItem"

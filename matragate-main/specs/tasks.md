@@ -45,3 +45,14 @@
 - [x] **T3.1 `[P1+P2]`** Add `.github/workflows/ci.yml` running `validate_specs.py`, `pytest` across all Python packages, Rust `symcc` proofs, `infra` CDK tests + `cdk-nag`, and `web` build.
 - [ ] **T3.2 `[P3+ALL]`** Stranger test on mobile phone, record & verify `< 2:50` YouTube video (check in Incognito, AWS Console + Live Proof HUD visible), finalize `README.md` (architecture, disclaimer, AI-tool disclosure, MIT license) and Builder Center post.
 - [ ] **T3.3 `[ALL]`** Confirm SheerID verification for all 3 teammates + WeMakeDevs check-in + submit before **Sunday Dec 20, 21:00 IST**.
+
+## Phase 4 — Review Improvements (Dec 19, 2026)
+- [x] **T4.1 `[P3]`** Line-local label strength check: ignore MRP/Rs/₹/Batch/Mfg/Exp numbers and bottle volumes; strength must sit on the salt's line or the next line of an "Each 5 ml contains" block (`REQ-07`).
+- [x] **T4.2 `[P2]`** No pass without a dose rule: `has_unchecked_ingredient` + `forbid_unchecked_ingredient` + SymCC T11 (`REQ-14`); ibuprofen 6 h gap + SymCC T3b; adult-maximum caps in the PK engine (`REQ-03`).
+- [x] **T4.3 `[P1]`** Cabinet source (label/manual), expiry, stock, restock, low-stock and expiry hazards; stock lowered after each logged dose (`REQ-13`).
+- [x] **T4.4 `[P3]`** Next-dose reminders with Given / Not given; cut-strip picker with cabinet-first candidates, spelling-tolerant search and confirmation (`REQ-13`, ADR-0006).
+- [x] **T4.5 `[P3]`** PWA: family ID from the link (`?family=`), "Share with your partner", 5 s polling plus refresh on focus.
+- [x] **T4.6 `[P1]`** Parent sign-in (Cognito) + family membership + one-time invites; API checks membership on every family route (`REQ-15`).
+- [x] **T4.7 `[P1]`** Reminder push notifications: one-time EventBridge Scheduler schedule per reminder, push sender Lambda (Web Push/VAPID), service worker and "Turn on phone notifications" (`REQ-16`).
+- [x] **T4.8 `[P2]`** Cetirizine and levocetirizine age-band label limits: PK engine fields, 4 Cedar forbids, SymCC T12–T15, catalog syrups/tablets (`REQ-17`).
+

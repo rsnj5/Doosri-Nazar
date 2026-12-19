@@ -436,3 +436,48 @@ def test_req09_negative_expected_version_raises(client) -> None:
             dose_record=_sample_dose("dose-neg-1"),
             now_epoch_sec=1_766_000_000,
         )
+
+
+def _syrup_item(**extra: object) -> dict[str, object]:
+    item: dict[str, object] = {
+        "productId": "calpol_paediatric_syrup_120",
+        "displayName": "Calpol 120",
+        "formulation": "syrup",
+        "containsCpmPeFdc": False,
+        "restrictedUnderMonths": None,
+        "ingredients": [{"name": "paracetamol", "mgPerMl": 24}],
+        "addedBy": "Mom",
+    }
+    item.update(extra)
+    return item
+
+
+def _remaining(client, family: str) -> float | None:
+    items = client.list_cabinet(family)["items"]
+    return next(i.get("quantityRemaining") for i in items if i["productId"] == "calpol_paediatric_syrup_120")
+
+
+def test_stock_drops_in_the_same_commit_and_never_shows_negative(client) -> None:
+    client.add_cabinet_item("fam-s", _syrup_item(packSize=60, quantityRemaining=7))
+    client.commit_dose("fam-s", "kid", "Mom", 0, "idem-s1", _sample_dose("d1", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_000)
+    assert _remaining(client, "fam-s") == 2.0
+    client.commit_dose("fam-s", "kid", "Mom", 1, "idem-s2", _sample_dose("d2", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_020_000)
+    assert _remaining(client, "fam-s") == 0.0
+
+
+def test_dose_still_logs_when_bottle_has_no_stock_count(client) -> None:
+    client.add_cabinet_item("fam-n", _syrup_item())
+    out = client.commit_dose("fam-n", "kid", "Mom", 0, "idem-n1", _sample_dose("d1", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_000)
+    assert out["dynamodbConditionalWrite"] == "COMMITTED"
+    assert _remaining(client, "fam-n") is None
+    # A losing race still reports the race, not a stock problem, and stock is untouched.
+    with pytest.raises(CaregiverRaceConflictError):
+        client.commit_dose("fam-n", "kid", "Dad", 0, "idem-n2", _sample_dose("d2", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_005)
+
+
+def test_losing_race_does_not_lower_stock(client) -> None:
+    client.add_cabinet_item("fam-r", _syrup_item(packSize=60, quantityRemaining=60))
+    client.commit_dose("fam-r", "kid", "Mom", 0, "idem-r1", _sample_dose("d1", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_000)
+    with pytest.raises(CaregiverRaceConflictError):
+        client.commit_dose("fam-r", "kid", "Dad", 0, "idem-r2", _sample_dose("d2", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_005)
+    assert _remaining(client, "fam-r") == 55.0

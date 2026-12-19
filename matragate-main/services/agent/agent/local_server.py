@@ -5,6 +5,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from .handler import lambda_handler
 
@@ -13,7 +14,9 @@ class _LambdaBridgeHandler(BaseHTTPRequestHandler):
     def _dispatch(self, method: str) -> None:
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = self.rfile.read(length).decode("utf-8") if length > 0 else ""
+        query = parse_qs(urlsplit(self.path).query)
         event: dict[str, Any] = {
+            "queryStringParameters": {k: v[0] for k, v in query.items()} or None,
             "rawPath": self.path.split("?", 1)[0],
             "headers": {k: v for k, v in self.headers.items()},
             "requestContext": {
@@ -43,6 +46,9 @@ class _LambdaBridgeHandler(BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:  # noqa: N802
         self._dispatch("PUT")
+
+    def do_PATCH(self) -> None:  # noqa: N802
+        self._dispatch("PATCH")
 
     def do_DELETE(self) -> None:  # noqa: N802
         self._dispatch("DELETE")

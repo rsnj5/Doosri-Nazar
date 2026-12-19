@@ -9,6 +9,8 @@ We record material architectural trade-offs as immutable numbered ADRs so humans
 | [0003](0003-polly-over-nova-sonic-in-ap-south-1.md) | Amazon Polly over Nova Sonic for Bilingual Voice in `ap-south-1` | Accepted |
 | [0004](0004-dynamodb-transactional-caregiver-lock.md) | DynamoDB Transactional Optimistic Locking for Caregiver Race Prevention | Accepted |
 | [0005](0005-home-medicine-cabinet-anti-chatbot-moat.md) | Shared Home Medicine Cabinet & Proactive Shelf Hazard Detection | Accepted |
+| [0006](0006-identification-sources-and-parent-confirmation.md) | Identification Sources: Label, Cabinet, and Parent-Confirmed Composition | Accepted |
+| [0007](0007-family-sign-in-and-reminder-push.md) | Family Sign-In and Reminder Push Notifications | Accepted |
 
 ## ADR Template
 ```markdown

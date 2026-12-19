@@ -214,3 +214,94 @@ def test_req02_req03_ibuprofen_boundaries_and_most_recent_pcm_interval() -> None
     assert ctx["ibu_single_mg_per_kg_x100"] == 1001
     assert ctx["ibu_24h_projected_mg_per_kg_x100"] == 3001
 
+
+
+def test_req14_ingredient_without_dose_rule_is_flagged_unchecked() -> None:
+    for proposed in (
+        {"mefenamic_acid": 100.0},
+        {"chlorpheniramine": 2.0},
+        {"paracetamol": 125.0, "chlorpheniramine": 2.0, "phenylephrine": 5.0},
+    ):
+        result = compute_pk_and_context(
+            child_age_months=60,
+            child_weight_kg=18.0,
+            proposed_ingredients_mg=proposed,
+            prior_24h_doses=[],
+            now_epoch_sec=1_766_000_000,
+            **_base_kwargs(),
+        )
+        ctx = result["cedarContext"]
+        jsonschema.validate(instance=ctx, schema=PK_CONTEXT_SCHEMA)
+        assert ctx["has_unchecked_ingredient"] is True
+        assert result["pkSummary"]["uncheckedIngredients"]
+
+
+def test_req14_paracetamol_and_ibuprofen_only_are_fully_checked() -> None:
+    result = compute_pk_and_context(
+        child_age_months=60,
+        child_weight_kg=18.0,
+        proposed_ingredients_mg={"paracetamol": 162.5, "ibuprofen": 100.0},
+        prior_24h_doses=[],
+        now_epoch_sec=1_766_000_000,
+        **_base_kwargs(),
+    )
+    assert result["cedarContext"]["has_unchecked_ingredient"] is False
+    assert result["pkSummary"]["uncheckedIngredients"] == []
+
+
+def test_req03_ibuprofen_interval_is_tracked_separately_from_paracetamol() -> None:
+    now = 1_766_000_000
+    result = compute_pk_and_context(
+        child_age_months=60,
+        child_weight_kg=18.0,
+        proposed_ingredients_mg={"ibuprofen": 100.0},
+        prior_24h_doses=[
+            {"timestampEpochSec": now - 5 * 3600 - 59 * 60, "ingredientsMg": {"ibuprofen": 100.0}},
+            {"timestampEpochSec": now - 1 * 3600, "ingredientsMg": {"paracetamol": 240.0}},
+        ],
+        now_epoch_sec=now,
+        **_base_kwargs(),
+    )
+    ctx = result["cedarContext"]
+    assert ctx["has_prior_ibu_dose"] is True
+    assert ctx["hours_since_last_ibu_x10"] == 59  # 5.98h floors to 5.9h, below the 6.0h minimum
+    assert ctx["hours_since_last_pcm_x10"] == 10
+    assert result["pkSummary"]["hoursSinceLastIbu"] == pytest.approx(5.9)
+
+
+def test_req01_heavy_child_never_exceeds_adult_maximum() -> None:
+    # 80 kg teenager: 1200 mg paracetamol is only 15.0 mg/kg by weight but exceeds the
+    # 1000 mg adult single-dose maximum, so it must read above the 15 mg/kg cap.
+    result = compute_pk_and_context(
+        child_age_months=200,
+        child_weight_kg=80.0,
+        proposed_ingredients_mg={"paracetamol": 1200.0, "ibuprofen": 600.0},
+        prior_24h_doses=[],
+        now_epoch_sec=1_766_000_000,
+        **_base_kwargs(),
+    )
+    ctx = result["cedarContext"]
+    assert ctx["pcm_single_mg_per_kg_x100"] == 1800  # 1200 mg x 15 / 1000 mg
+    assert ctx["ibu_single_mg_per_kg_x100"] == 1500  # 600 mg x 10 / 400 mg
+
+    # Exactly the adult maximum sits exactly on the cap, not above it.
+    at_max = compute_pk_and_context(
+        child_age_months=200,
+        child_weight_kg=80.0,
+        proposed_ingredients_mg={"paracetamol": 1000.0},
+        prior_24h_doses=[],
+        now_epoch_sec=1_766_000_000,
+        **_base_kwargs(),
+    )
+    assert at_max["cedarContext"]["pcm_single_mg_per_kg_x100"] == 1500
+
+    # A light child is unaffected by the adult cap.
+    light = compute_pk_and_context(
+        child_age_months=28,
+        child_weight_kg=13.0,
+        proposed_ingredients_mg={"paracetamol": 120.0},
+        prior_24h_doses=[],
+        now_epoch_sec=1_766_000_000,
+        **_base_kwargs(),
+    )
+    assert light["cedarContext"]["pcm_single_mg_per_kg_x100"] == 924

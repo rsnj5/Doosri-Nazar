@@ -48,6 +48,11 @@ def check_openapi() -> None:
         "/v1/families/{familyId}/cabinet/{productId}",
         "/v1/evaluate",
         "/v1/doses/commit",
+        "/v1/me",
+        "/v1/families",
+        "/v1/families/{familyId}/invites",
+        "/v1/invites/{code}/accept",
+        "/v1/families/{familyId}/push-subscriptions",
     }
     paths = set(spec.get("paths", {}).keys())
     missing = required_paths - paths
@@ -57,6 +62,14 @@ def check_openapi() -> None:
     commit_responses = spec["paths"]["/v1/doses/commit"]["post"]["responses"]
     if "409" not in commit_responses or "201" not in commit_responses:
         fail("/v1/doses/commit must define both 201 and 409 responses (REQ-09)")
+
+    schemes = spec.get("components", {}).get("securitySchemes", {})
+    if "parentJwt" not in schemes or {"parentJwt": []} not in spec.get("security", []):
+        fail("openapi.yaml must require the parentJwt bearer scheme by default (REQ-15)")
+    for public in ("/v1/health", "/v1/catalog"):
+        op = next(iter(spec["paths"][public].values()))
+        if op.get("security") != []:
+            fail(f"{public} must be explicitly public (security: [])")
 
     ok(f"OpenAPI 3.1.0 valid ({len(paths)} endpoints verified)")
 
@@ -168,10 +181,21 @@ permit(
             "ibu_24h_projected_mg_per_kg_x100": 0,
             "has_prior_pcm_dose": False,
             "hours_since_last_pcm_x10": 240,
+            "has_prior_ibu_dose": False,
+            "hours_since_last_ibu_x10": 240,
+            "has_unchecked_ingredient": False,
             "contains_cpm_pe_fdc": False,
             "is_split_tablet": False,
             "is_non_splittable": False,
             "duplicate_window_active": False,
+            "cet_single_mg_x100": 0,
+            "cet_24h_projected_mg_x100": 0,
+            "has_prior_cet_dose": False,
+            "hours_since_last_cet_x10": 240,
+            "lcet_single_mg_x100": 0,
+            "lcet_24h_projected_mg_x100": 0,
+            "has_prior_lcet_dose": False,
+            "hours_since_last_lcet_x10": 240,
         },
     }
     # Validate sample context against JSON Schema too
@@ -194,7 +218,7 @@ def check_traceability_and_adrs() -> None:
     tasks_text = (SPECS / "tasks.md").read_text(encoding="utf-8")
     agents_text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-    expected_reqs = [f"REQ-{i:02d}" for i in range(1, 14)]
+    expected_reqs = [f"REQ-{i:02d}" for i in range(1, 18)]
     for req in expected_reqs:
         if f"### {req}" not in reqs_text:
             fail(f"{req} missing heading in specs/requirements.md")
@@ -214,7 +238,7 @@ def check_traceability_and_adrs() -> None:
         if not (ROOT / "docs" / "adr" / fname).is_file():
             fail(f"Broken ADR link in docs/adr/README.md: {fname}")
 
-    ok(f"Traceability verified (REQ-01..REQ-13 mapped) & {len(adr_links)} ADRs intact")
+    ok(f"Traceability verified (REQ-01..REQ-17 mapped) & {len(adr_links)} ADRs intact")
 
 
 def main() -> None:

@@ -263,6 +263,25 @@ except (ImportError, AttributeError):
     HAS_REAL_FDC_GRAPH = False
 
 
+def catalog_list() -> list[dict[str, Any]]:
+    """All curated catalog products (manual-add picker)."""
+    if _real_fdc_graph is not None and hasattr(_real_fdc_graph, "list_products"):
+        return list(_real_fdc_graph.list_products())
+    return [dict(p) for p in DEFAULT_PRODUCTS]
+
+
+def catalog_search(query: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Spelling-tolerant catalog search (cut-strip picker search box)."""
+    if _real_fdc_graph is not None and hasattr(_real_fdc_graph, "search_products"):
+        return list(_real_fdc_graph.search_products(query, limit=limit))
+    norm_q = _norm(query)
+    return [
+        dict(p)
+        for p in DEFAULT_PRODUCTS
+        if norm_q and any(norm_q in _norm(a) for a in [p["id"], *p.get("aliases", [])])
+    ][:limit]
+
+
 def get_salt_aliases() -> dict[str, list[str]]:
     """Return canonical salt aliases from fdc_graph or catalog.v1.json if present."""
     for catalog_path in (
@@ -321,6 +340,71 @@ def _ceil_mg_per_kg_x100(dose_mg: float, weight_kg: float) -> int:
     return int(scaled.to_integral_value(rounding=ROUND_CEILING))
 
 
+def _ceil_capped_x100(dose_mg: float, weight_kg: float, cap_mg_per_kg: float, adult_max_mg: float) -> int:
+    """mg/kg*100 with the dosing weight capped where the per-kg cap reaches the adult maximum."""
+    if dose_mg <= 0:
+        return 0
+    by_weight = _ceil_mg_per_kg_x100(dose_mg, weight_kg)
+    scaled = (Decimal(str(dose_mg)) * Decimal("100") * Decimal(str(cap_mg_per_kg))) / Decimal(str(adult_max_mg))
+    return max(by_weight, int(scaled.to_integral_value(rounding=ROUND_CEILING)))
+
+
+_DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen", "cetirizine", "levocetirizine"})
+
+# Fallback copy of pk_engine/antihistamines.py (REQ-17): (min_months, max_months_excl,
+# single_max_mg, max_24h_mg, min_gap_hours). Keep in step with that module and policies.cedar.
+_ANTIHISTAMINE_BANDS: dict[str, tuple[tuple[int, int, float, float, int], ...]] = {
+    "cetirizine": ((24, 72, 2.5, 5.0, 12), (72, 144, 5.0, 10.0, 12), (144, 217, 10.0, 10.0, 24)),
+    "levocetirizine": ((24, 72, 1.25, 1.25, 24), (72, 144, 2.5, 2.5, 24), (144, 217, 5.0, 5.0, 24)),
+}
+_ANTIHISTAMINE_PREFIX = {"cetirizine": "cet", "levocetirizine": "lcet"}
+
+
+def antihistamine_min_gap_seconds(ingredient: str, age_months: int | None) -> int:
+    """Label minimum gap for cetirizine/levocetirizine at this age; 24 h when the age is unknown."""
+    if age_months is None:
+        return 24 * 3600
+    band = next((b for b in _ANTIHISTAMINE_BANDS[ingredient] if b[0] <= int(age_months) < b[1]), None)
+    return (band[4] if band else 24) * 3600
+
+
+def _fallback_antihistamine_context(
+    age_months: int, proposed: dict[str, float], prior: list[tuple[int, dict[str, Any]]], now: int
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    context: dict[str, Any] = {}
+    summary: dict[str, Any] = {}
+    for name, prefix in _ANTIHISTAMINE_PREFIX.items():
+        dose = float(proposed.get(name) or 0.0)
+        total = 0.0
+        last: int | None = None
+        for ts, ing_map in prior:
+            amount = float(ing_map.get(name) or 0.0)
+            if amount > 0:
+                total += amount
+                last = ts if last is None or ts > last else last
+        hours_x10 = _floor_hours_x10(max(0, now - last)) if last is not None else 240
+
+        def x100(mg: float) -> int:
+            return int((Decimal(str(mg)) * 100).to_integral_value(rounding=ROUND_CEILING)) if mg > 0 else 0
+
+        context[f"{prefix}_single_mg_x100"] = x100(dose)
+        context[f"{prefix}_24h_projected_mg_x100"] = x100(total + dose)
+        context[f"has_prior_{prefix}_dose"] = last is not None
+        context[f"hours_since_last_{prefix}_x10"] = hours_x10
+        if dose > 0 or last is not None:
+            band = next((b for b in _ANTIHISTAMINE_BANDS[name] if b[0] <= age_months < b[1]), None)
+            summary[name] = {
+                "singleMg": dose,
+                "projected24hMg": total + dose,
+                "singleMaxMg": band[2] if band else None,
+                "max24hMg": band[3] if band else None,
+                "minGapHours": band[4] if band else None,
+                "hoursSinceLast": hours_x10 / 10.0 if last is not None else None,
+                "notBelowAgeMonths": 24,
+            }
+    return context, summary
+
+
 def _floor_hours_x10(elapsed_seconds: float) -> int:
     if elapsed_seconds <= 0:
         return 0
@@ -350,17 +434,25 @@ def _fallback_compute_pk_and_context(
 
     proposed_pcm_mg = 0.0
     proposed_ibu_mg = 0.0
+    proposed_ah: dict[str, float] = {}
+    prior_ah: list[tuple[int, dict[str, Any]]] = []
+    unchecked: list[str] = []
     for ing in proposed_ingredients:
         name = str(ing.get("name") or "")
         dose_mg = float(ing.get("proposedDoseMg") or 0.0)
-        if name == "paracetamol":
+        if name in _ANTIHISTAMINE_PREFIX:
+            proposed_ah[name] = proposed_ah.get(name, 0.0) + dose_mg
+        elif name == "paracetamol":
             proposed_pcm_mg += dose_mg
         elif name == "ibuprofen":
             proposed_ibu_mg += dose_mg
+        elif dose_mg > 0 and name not in _DOSE_RULED_INGREDIENTS:
+            unchecked.append(name)
 
     prior_pcm_24h_mg = 0.0
     prior_ibu_24h_mg = 0.0
     last_pcm_epoch: int | None = None
+    last_ibu_epoch: int | None = None
 
     for d in prior_doses:
         ts_epoch = d.get("timestampEpochSec")
@@ -375,12 +467,15 @@ def _fallback_compute_pk_and_context(
         if ts_epoch is None or ts_epoch < cutoff or ts_epoch > now + 60:
             continue
         ing_map = d.get("ingredientsMg") or {}
+        prior_ah.append((int(ts_epoch), ing_map))
         pcm_val = float(ing_map.get("paracetamol") or 0.0)
         ibu_val = float(ing_map.get("ibuprofen") or 0.0)
         prior_pcm_24h_mg += pcm_val
         prior_ibu_24h_mg += ibu_val
         if pcm_val > 0 and (last_pcm_epoch is None or ts_epoch > last_pcm_epoch):
             last_pcm_epoch = int(ts_epoch)
+        if ibu_val > 0 and (last_ibu_epoch is None or ts_epoch > last_ibu_epoch):
+            last_ibu_epoch = int(ts_epoch)
 
     has_prior_pcm = last_pcm_epoch is not None
     if has_prior_pcm and last_pcm_epoch is not None:
@@ -390,10 +485,19 @@ def _fallback_compute_pk_and_context(
         hours_since_x10 = 240
         hours_since_float = None
 
-    pcm_single_x100 = _ceil_mg_per_kg_x100(proposed_pcm_mg, child_weight_kg)
-    pcm_24h_x100 = _ceil_mg_per_kg_x100(prior_pcm_24h_mg + proposed_pcm_mg, child_weight_kg)
-    ibu_single_x100 = _ceil_mg_per_kg_x100(proposed_ibu_mg, child_weight_kg)
-    ibu_24h_x100 = _ceil_mg_per_kg_x100(prior_ibu_24h_mg + proposed_ibu_mg, child_weight_kg)
+    if last_ibu_epoch is not None:
+        ibu_hours_x10 = _floor_hours_x10(max(0, now - last_ibu_epoch))
+        ibu_hours_float: float | None = round(ibu_hours_x10 / 10.0, 1)
+    else:
+        ibu_hours_x10 = 240
+        ibu_hours_float = None
+
+    pcm_single_x100 = _ceil_capped_x100(proposed_pcm_mg, child_weight_kg, 15, 1000)
+    pcm_24h_x100 = _ceil_capped_x100(prior_pcm_24h_mg + proposed_pcm_mg, child_weight_kg, 60, 4000)
+    ibu_single_x100 = _ceil_capped_x100(proposed_ibu_mg, child_weight_kg, 10, 400)
+    ibu_24h_x100 = _ceil_capped_x100(prior_ibu_24h_mg + proposed_ibu_mg, child_weight_kg, 30, 1200)
+
+    ah_context, ah_summary = _fallback_antihistamine_context(int(child_age_months), proposed_ah, prior_ah, now)
 
     is_split_tablet = (
         proposed_unit == "tablet" and not math.isclose(float(proposed_amount) % 1.0, 0.0, abs_tol=1e-6)
@@ -410,10 +514,14 @@ def _fallback_compute_pk_and_context(
         "ibu_24h_projected_mg_per_kg_x100": ibu_24h_x100,
         "has_prior_pcm_dose": bool(has_prior_pcm),
         "hours_since_last_pcm_x10": hours_since_x10,
+        "has_prior_ibu_dose": last_ibu_epoch is not None,
+        "hours_since_last_ibu_x10": ibu_hours_x10,
+        "has_unchecked_ingredient": bool(unchecked),
         "contains_cpm_pe_fdc": bool(contains_cpm_pe_fdc),
         "is_split_tablet": bool(is_split_tablet),
         "is_non_splittable": bool(is_non_splittable),
         "duplicate_window_active": bool(duplicate_window_active),
+        **ah_context,
     }
 
     jsonschema.validate(instance=cedar_context, schema=load_pk_context_schema())
@@ -426,6 +534,13 @@ def _fallback_compute_pk_and_context(
         "pcmSingleCapMgPerKg": 15.0,
         "pcm24hCapMgPerKg": 60.0,
         "hoursSinceLastPcm": hours_since_float,
+        "ibuSingleMgPerKg": round(ibu_single_x100 / 100.0, 2),
+        "ibu24hProjectedMgPerKg": round(ibu_24h_x100 / 100.0, 2),
+        "ibuSingleCapMgPerKg": 10.0,
+        "ibu24hCapMgPerKg": 30.0,
+        "hoursSinceLastIbu": ibu_hours_float,
+        "uncheckedIngredients": sorted(set(unchecked)),
+        "antihistamines": ah_summary,
         "cedarContext": cedar_context,
     }
     return {"pkSummary": pk_summary, "cedarContext": cedar_context}
@@ -536,8 +651,21 @@ when {
 @id("forbid_min_interval_violated")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
-  context.has_prior_pcm_dose == true &&
-  context.hours_since_last_pcm_x10 < 40
+  (context.has_prior_pcm_dose == true &&
+   context.pcm_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.has_prior_ibu_dose == true &&
+   context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_ibu_x10 < 60)
+};
+
+@id("forbid_pcm_ibu_switch_without_advice")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.ibu_single_mg_per_kg_x100 > 0 && context.has_prior_pcm_dose == true &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.pcm_single_mg_per_kg_x100 > 0 && context.has_prior_ibu_dose == true &&
+   context.hours_since_last_ibu_x10 < 60)
 };
 
 @id("forbid_under_4_cpm_pe_fdc")
@@ -564,6 +692,48 @@ when {
 @id("forbid_duplicate_caregiver_window")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when { context.duplicate_window_active == true };
+
+@id("forbid_unchecked_ingredient")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { context.has_unchecked_ingredient == true };
+
+@id("forbid_under_3m_doctor_required")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { context.child_age_months < 3 };
+
+@id("forbid_antihistamine_under_2y")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { (context.cet_single_mg_x100 > 0 || context.lcet_single_mg_x100 > 0) && context.child_age_months < 24 };
+
+@id("forbid_antihistamine_single_dose_exceeded")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.child_age_months < 72 && (context.cet_single_mg_x100 > 250 || context.lcet_single_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_single_mg_x100 > 500 || context.lcet_single_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 && (context.cet_single_mg_x100 > 1000 || context.lcet_single_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_24h_exceeded")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.child_age_months < 72 &&
+   (context.cet_24h_projected_mg_x100 > 500 || context.lcet_24h_projected_mg_x100 > 125)) ||
+  (context.child_age_months >= 72 && context.child_age_months < 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 250)) ||
+  (context.child_age_months >= 144 &&
+   (context.cet_24h_projected_mg_x100 > 1000 || context.lcet_24h_projected_mg_x100 > 500))
+};
+
+@id("forbid_antihistamine_min_interval")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.cet_single_mg_x100 > 0 && context.has_prior_cet_dose == true &&
+   ((context.child_age_months < 144 && context.hours_since_last_cet_x10 < 120) ||
+    (context.child_age_months >= 144 && context.hours_since_last_cet_x10 < 240))) ||
+  (context.lcet_single_mg_x100 > 0 && context.has_prior_lcet_dose == true &&
+   context.hours_since_last_lcet_x10 < 240)
+};
 """.strip()
 
 POLICY_TO_REASON: dict[str, str] = {
@@ -572,10 +742,17 @@ POLICY_TO_REASON: dict[str, str] = {
     "forbid_single_dose_exceeded": "SINGLE_DOSE_EXCEEDED",
     "forbid_cumulative_24h_exceeded": "CUMULATIVE_24H_LIMIT",
     "forbid_min_interval_violated": "MIN_INTERVAL_VIOLATED",
+    "forbid_pcm_ibu_switch_without_advice": "PCM_IBU_SWITCH_NEEDS_ADVICE",
     "forbid_under_4_cpm_pe_fdc": "UNDER_4_RESTRICTED_FDC",
     "forbid_under_6m_ibuprofen": "UNDER_6M_IBUPROFEN",
+    "forbid_under_3m_doctor_required": "UNDER_3M_DOCTOR_REQUIRED",
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
+    "forbid_unchecked_ingredient": "NO_DOSE_RULE",
+    "forbid_antihistamine_under_2y": "ANTIHISTAMINE_UNDER_2Y",
+    "forbid_antihistamine_single_dose_exceeded": "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED",
+    "forbid_antihistamine_24h_exceeded": "ANTIHISTAMINE_24H_LIMIT",
+    "forbid_antihistamine_min_interval": "ANTIHISTAMINE_MIN_INTERVAL",
 }
 
 
@@ -1089,6 +1266,7 @@ try:
     InMemoryLedgerClient = _real_ledger.InMemoryLedgerClient
     CaregiverRaceConflictError = _real_ledger.CaregiverRaceConflictError
     compute_cabinet_hazards = _real_ledger.compute_cabinet_hazards
+    ReminderConflictError = _real_ledger.ReminderConflictError
     HAS_REAL_LEDGER = True
 except (ImportError, AttributeError):
     _real_ledger = None  # type: ignore
@@ -1096,6 +1274,13 @@ except (ImportError, AttributeError):
     InMemoryLedgerClient = _FallbackInMemoryLedgerClient
     CaregiverRaceConflictError = _FallbackCaregiverRaceConflictError
     compute_cabinet_hazards = _fallback_compute_cabinet_hazards
+
+    class ReminderConflictError(Exception):  # type: ignore[no-redef]
+        def __init__(self, message: str, status: str) -> None:
+            super().__init__(message)
+            self.message = message
+            self.status = status
+
     HAS_REAL_LEDGER = False
 
 
@@ -1234,6 +1419,55 @@ def ledger_remove_cabinet_item(client: Any, family_id: str, product_id: str) -> 
         ("remove_cabinet_item", "delete_cabinet_item"),
         family_id=family_id,
         product_id=product_id,
+    )
+
+
+def ledger_update_cabinet_item(
+    client: Any, family_id: str, product_id: str, changes: dict[str, Any]
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("update_cabinet_item",),
+        family_id=family_id,
+        product_id=product_id,
+        changes=changes,
+    )
+
+
+def ledger_create_reminder(
+    client: Any, family_id: str, child_id: str, reminder: dict[str, Any], now_epoch_sec: int | None = None
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("create_reminder",),
+        family_id=family_id,
+        child_id=child_id,
+        reminder=reminder,
+        now_epoch_sec=now_epoch_sec,
+    )
+
+
+def ledger_resolve_reminder(
+    client: Any,
+    family_id: str,
+    child_id: str,
+    reminder_id: str,
+    *,
+    status: str,
+    caregiver_id: str,
+    dose_id: str | None = None,
+    now_epoch_sec: int | None = None,
+) -> dict[str, Any]:
+    return _call_ledger_method(
+        client,
+        ("resolve_reminder",),
+        family_id=family_id,
+        child_id=child_id,
+        reminder_id=reminder_id,
+        status=status,
+        caregiver_id=caregiver_id,
+        dose_id=dose_id,
+        now_epoch_sec=now_epoch_sec,
     )
 
 
