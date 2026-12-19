@@ -652,9 +652,19 @@ when {
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
   (context.has_prior_pcm_dose == true &&
+   context.pcm_single_mg_per_kg_x100 > 0 &&
    context.hours_since_last_pcm_x10 < 40) ||
   (context.has_prior_ibu_dose == true &&
    context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_ibu_x10 < 60)
+};
+
+@id("forbid_pcm_ibu_switch_without_advice")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when {
+  (context.ibu_single_mg_per_kg_x100 > 0 && context.has_prior_pcm_dose == true &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.pcm_single_mg_per_kg_x100 > 0 && context.has_prior_ibu_dose == true &&
    context.hours_since_last_ibu_x10 < 60)
 };
 
@@ -732,6 +742,7 @@ POLICY_TO_REASON: dict[str, str] = {
     "forbid_single_dose_exceeded": "SINGLE_DOSE_EXCEEDED",
     "forbid_cumulative_24h_exceeded": "CUMULATIVE_24H_LIMIT",
     "forbid_min_interval_violated": "MIN_INTERVAL_VIOLATED",
+    "forbid_pcm_ibu_switch_without_advice": "PCM_IBU_SWITCH_NEEDS_ADVICE",
     "forbid_under_4_cpm_pe_fdc": "UNDER_4_RESTRICTED_FDC",
     "forbid_under_6m_ibuprofen": "UNDER_6M_IBUPROFEN",
     "forbid_under_3m_doctor_required": "UNDER_3M_DOCTOR_REQUIRED",

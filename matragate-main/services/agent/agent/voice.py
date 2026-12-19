@@ -105,6 +105,10 @@ def build_explanation_text(
             )
         if "MIN_INTERVAL_VIOLATED" in reason_codes:
             reasons_hi.append("पिछली खुराक के बाद न्यूनतम अंतर (पैरासिटामोल 4 घंटे, इबुप्रोफेन 6 घंटे) पूरा नहीं हुआ है।")
+        if "PCM_IBU_SWITCH_NEEDS_ADVICE" in reason_codes:
+            reasons_hi.append(
+                "NHS सलाह देता है कि पैरासिटामोल और इबुप्रोफेन एक साथ न दें। इन्हें बदल-बदल कर तभी दें जब डॉक्टर या नर्स ने कहा हो।"
+            )
         if "UNSAFE_TABLET_SPLIT" in reason_codes:
             reasons_hi.append("बच्चों के लिए वयस्क या नॉन-स्प्लिटेबल गोली को आधा तोड़ना असुरक्षित है।")
         if "DUPLICATE_CAREGIVER_WINDOW" in reason_codes:
@@ -172,6 +176,10 @@ def build_explanation_text(
     if "MIN_INTERVAL_VIOLATED" in reason_codes:
         reasons_en.append(
             "The minimum gap since the last dose has not passed (paracetamol 4 hours, ibuprofen 6 hours)."
+        )
+    if "PCM_IBU_SWITCH_NEEDS_ADVICE" in reason_codes:
+        reasons_en.append(
+            "The NHS advises not giving paracetamol and ibuprofen together. Only switch between them if a doctor or nurse told you to."
         )
     if "UNSAFE_TABLET_SPLIT" in reason_codes:
         reasons_en.append("Splitting an adult or non-splittable tablet for a young child is unsafe.")

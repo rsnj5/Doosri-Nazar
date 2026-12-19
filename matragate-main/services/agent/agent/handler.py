@@ -274,6 +274,10 @@ def _next_eligible_at(doses: list[dict[str, Any]], age_months: int | None = None
             if epoch is not None and (last is None or int(epoch) > last):
                 last = int(epoch)
         out[ingredient] = _iso(last + gap) if last is not None else None
+    # No switching between paracetamol and ibuprofen inside the other's gap (REQ-03.4).
+    pcm, ibu = out.get("paracetamol"), out.get("ibuprofen")
+    out["paracetamol"] = max(filter(None, (pcm, ibu)), default=None)
+    out["ibuprofen"] = max(filter(None, (ibu, pcm)), default=None)
     return out
 
 

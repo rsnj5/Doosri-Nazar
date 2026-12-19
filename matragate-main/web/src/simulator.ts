@@ -639,6 +639,12 @@ export class LocalMatraGateSimulator {
         .reduce<number | null>((acc, t) => (acc === null || t > acc ? t : acc), null);
       out[ingredient] = last === null ? null : new Date(last + hours * 3600 * 1000).toISOString();
     }
+    // No switching between paracetamol and ibuprofen inside the other's gap (REQ-03.4).
+    const later = (a: string | null, b: string | null) => (a === null ? b : b === null ? a : a > b ? a : b);
+    const pcm = out.paracetamol ?? null;
+    const ibu = out.ibuprofen ?? null;
+    out.paracetamol = later(pcm, ibu);
+    out.ibuprofen = later(ibu, pcm);
     return out;
   }
 
@@ -1149,6 +1155,12 @@ export class LocalMatraGateSimulator {
     ) {
       deny("MIN_INTERVAL_VIOLATED", "forbid_min_interval_violated");
     }
+    if (
+      (c.ibu_single_mg_per_kg_x100 > 0 && c.has_prior_pcm_dose && c.hours_since_last_pcm_x10 < 40) ||
+      (c.pcm_single_mg_per_kg_x100 > 0 && c.has_prior_ibu_dose && c.hours_since_last_ibu_x10 < 60)
+    ) {
+      deny("PCM_IBU_SWITCH_NEEDS_ADVICE", "forbid_pcm_ibu_switch_without_advice");
+    }
     if (c.contains_cpm_pe_fdc && c.child_age_months < 48) deny("UNDER_4_RESTRICTED_FDC", "forbid_under_4_cpm_pe_fdc");
     if (c.ibu_single_mg_per_kg_x100 > 0 && c.child_age_months < 6) deny("UNDER_6M_IBUPROFEN", "forbid_under_6m_ibuprofen");
     if (c.child_age_months < 3) deny("UNDER_3M_DOCTOR_REQUIRED", "forbid_under_3m_doctor_required");
@@ -1430,6 +1442,9 @@ function buildSimExplanation(
     if (reasonCodes.includes("MIN_INTERVAL_VIOLATED")) {
       parts.push("पिछली खुराक के बाद न्यूनतम अंतर (पैरासिटामोल 4 घंटे, आइबुप्रोफेन 6 घंटे) पूरा नहीं हुआ है।");
     }
+    if (reasonCodes.includes("PCM_IBU_SWITCH_NEEDS_ADVICE")) {
+      parts.push("NHS सलाह देता है कि पैरासिटामोल और आइबुप्रोफेन एक साथ न दें। इन्हें बदल-बदल कर तभी दें जब डॉक्टर या नर्स ने कहा हो।");
+    }
     if (reasonCodes.includes("UNDER_6M_IBUPROFEN")) {
       parts.push("6 माह से कम उम्र में आइबुप्रोफेन नहीं दिया जाता।");
     }
@@ -1493,6 +1508,9 @@ function buildSimExplanation(
   }
   if (reasonCodes.includes("MIN_INTERVAL_VIOLATED")) {
     parts.push("The minimum gap since the last dose has not passed (paracetamol 4 hours, ibuprofen 6 hours).");
+  }
+  if (reasonCodes.includes("PCM_IBU_SWITCH_NEEDS_ADVICE")) {
+    parts.push("The NHS advises not giving paracetamol and ibuprofen together. Only switch between them if a doctor or nurse told you to.");
   }
   if (reasonCodes.includes("UNDER_6M_IBUPROFEN")) {
     parts.push("Ibuprofen is blocked for babies under 6 months.");

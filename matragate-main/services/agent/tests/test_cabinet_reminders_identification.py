@@ -235,7 +235,8 @@ def test_reminders_respect_min_gap_and_given_needs_a_logged_dose(ledger: Any) ->
 
     _, led = _call(ledger, "GET", f"/v1/families/{FAM}/children/{CHILD}/ledger")
     assert led["nextEligibleAt"]["paracetamol"] == handler._iso(NOW + 4 * 3600)
-    assert led["nextEligibleAt"]["ibuprofen"] is None
+    # REQ-03.4: no ibuprofen within the paracetamol gap.
+    assert led["nextEligibleAt"]["ibuprofen"] == handler._iso(NOW + 4 * 3600)
 
     def iso(offset: int) -> str:
         return handler._iso(NOW + offset)

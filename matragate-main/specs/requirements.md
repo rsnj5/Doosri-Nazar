@@ -24,9 +24,10 @@
 - **Verification:** Rust `cedar-policy-symcc` Theorem `T2_cumulative_24h_cap_never_permitted` + `pytest` multi-bottle stacking tests.
 
 ### REQ-03 — Minimum Inter-Dose Interval Enforcement
-- **REQ-03.1:** WHEN `context.has_prior_pcm_dose == true` AND `context.hours_since_last_pcm_x10 < 40` (< 4.0 hours since the last paracetamol-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
+- **REQ-03.1:** WHEN `context.has_prior_pcm_dose == true` AND `context.pcm_single_mg_per_kg_x100 > 0` (the new dose contains paracetamol) AND `context.hours_since_last_pcm_x10 < 40` (< 4.0 hours since the last paracetamol-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
 - **REQ-03.2:** WHEN `context.has_prior_ibu_dose == true` AND `context.ibu_single_mg_per_kg_x100 > 0` AND `context.hours_since_last_ibu_x10 < 60` (< 6.0 hours since the last ibuprofen-containing dose), THE SYSTEM SHALL return `DENY` with reason code `MIN_INTERVAL_VIOLATED` and matched Cedar policy `forbid_min_interval_violated`.
 - **REQ-03.3:** THE PK engine SHALL convert each dose to mg/kg as the larger of the weight-based value and the value implied by the adult maximum (paracetamol 1000 mg/dose and 4000 mg/day; ibuprofen 400 mg/dose and 1200 mg/day), so a heavy child is never allowed more than the adult maximum.
+- **REQ-03.4:** WHEN (`context.ibu_single_mg_per_kg_x100 > 0` AND `context.has_prior_pcm_dose == true` AND `context.hours_since_last_pcm_x10 < 40`) OR (`context.pcm_single_mg_per_kg_x100 > 0` AND `context.has_prior_ibu_dose == true` AND `context.hours_since_last_ibu_x10 < 60`), THE SYSTEM SHALL return `DENY` with reason code `PCM_IBU_SWITCH_NEEDS_ADVICE` and matched Cedar policy `forbid_pcm_ibu_switch_without_advice`. Source: NHS guidance that paracetamol and ibuprofen should not be given at the same time to a child and only alternated if a doctor or nurse advises it (also NICE NG143, fever in under 5s). A dose with no paracetamol and no ibuprofen (for example cetirizine alone) is not blocked by either gap.
 - **Verification:** Rust `cedar-policy-symcc` Theorems `T3_min_interval_never_violated`, `T3b_ibuprofen_min_interval_never_violated` + `pytest` interval boundary tests (`39` denied, `40` allowed; ibuprofen `59` denied, `60` allowed) + PK adult-cap tests.
 
 ### REQ-04 — Pediatric Regulatory Age Restrictions (Indian FDC & Infant Safety)
@@ -151,7 +152,7 @@ Antihistamines are dosed by age band, not weight. Limits come only from product 
 | --- | --- | --- | --- |
 | `REQ-01` | `forbid_single_dose_exceeded` | `symcc::T1` + `pytest` | P2 |
 | `REQ-02` | `forbid_cumulative_24h_exceeded` | `symcc::T2` + `pytest` | P2 |
-| `REQ-03` | `forbid_min_interval_violated` | `symcc::T3` + `pytest` | P2 |
+| `REQ-03` | `forbid_min_interval_violated`, `forbid_pcm_ibu_switch_without_advice` | `symcc::T3`, `symcc::T16` + `pytest` | P2 |
 | `REQ-04` | `forbid_under_4_cpm_pe_fdc`, `forbid_under_6m_ibuprofen`, `forbid_under_3m_doctor_required` | `symcc::T4`, `T4b`, `T4c` + `pytest` | P2 |
 | `REQ-05` | `forbid_unverified_or_clipped_label`, `forbid_kill_switch_active` | `symcc::T5`, `T6`, `T7` | P2 |
 | `REQ-06` | `forbid_unsafe_tablet_split` | `symcc::T8` + `pytest` | P2 |

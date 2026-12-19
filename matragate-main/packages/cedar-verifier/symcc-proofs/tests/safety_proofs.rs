@@ -61,7 +61,7 @@ async fn t3_min_interval_never_violated() {
         "T3_min_interval_never_violated",
         "REQ-03",
         "No paracetamol dose < 4.0h after prior paracetamol dose permitted",
-        "context.has_prior_pcm_dose == true && context.hours_since_last_pcm_x10 < 40",
+        "context.has_prior_pcm_dose == true && context.pcm_single_mg_per_kg_x100 > 0 && context.hours_since_last_pcm_x10 < 40",
     )
     .await;
 }
@@ -240,12 +240,23 @@ async fn t15_antihistamine_min_interval_never_violated() {
 }
 
 #[tokio::test]
+async fn t16_pcm_ibu_switch_never_permitted() {
+    run_disjoint_proof(
+        "T16_pcm_ibu_switch_never_permitted",
+        "REQ-03.4",
+        "No ibuprofen dose within 4 h of paracetamol, and no paracetamol dose within 6 h of ibuprofen, can ever be permitted",
+        "(context.ibu_single_mg_per_kg_x100 > 0 && context.has_prior_pcm_dose == true && context.hours_since_last_pcm_x10 < 40) || (context.pcm_single_mg_per_kg_x100 > 0 && context.has_prior_ibu_dose == true && context.hours_since_last_ibu_x10 < 60)",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn z_emit_verified_proof_report() {
     let report = run_all_proofs_and_build_report()
         .await
         .unwrap_or_else(|e| panic!("Formal SMT verification failed: {e}"));
     assert!(report.verified);
-    assert!(report.theorems.len() >= 18);
+    assert!(report.theorems.len() >= 19);
     assert!(report.theorems.iter().all(|t| t.proved && t.counterexamples == 0));
 
     let (_, _, report_path) = repo_paths();

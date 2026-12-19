@@ -292,7 +292,13 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
             "T3_min_interval_never_violated",
             "REQ-03",
             "No paracetamol dose within < 4.0 hours of a prior paracetamol dose can ever be permitted",
-            "context.has_prior_pcm_dose == true && context.hours_since_last_pcm_x10 < 40",
+            "context.has_prior_pcm_dose == true && context.pcm_single_mg_per_kg_x100 > 0 && context.hours_since_last_pcm_x10 < 40",
+        ),
+        (
+            "T16_pcm_ibu_switch_never_permitted",
+            "REQ-03.4",
+            "No ibuprofen dose within 4 h of paracetamol, and no paracetamol dose within 6 h of ibuprofen, can ever be permitted",
+            "(context.ibu_single_mg_per_kg_x100 > 0 && context.has_prior_pcm_dose == true && context.hours_since_last_pcm_x10 < 40) || (context.pcm_single_mg_per_kg_x100 > 0 && context.has_prior_ibu_dose == true && context.hours_since_last_ibu_x10 < 60)",
         ),
         (
             "T3b_ibuprofen_min_interval_never_violated",

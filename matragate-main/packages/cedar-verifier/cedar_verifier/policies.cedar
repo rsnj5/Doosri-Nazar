@@ -57,9 +57,27 @@ forbid(
   resource is MatraGate::ChildProfile
 ) when {
   (context.has_prior_pcm_dose == true &&
+   context.pcm_single_mg_per_kg_x100 > 0 &&
    context.hours_since_last_pcm_x10 < 40) ||
   (context.has_prior_ibu_dose == true &&
    context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_ibu_x10 < 60)
+};
+
+// REQ-03.4: the NHS advises not giving paracetamol and ibuprofen at the same time, and switching
+// between them only if a doctor or nurse says so. So ibuprofen is refused within paracetamol's
+// 4 h gap, and paracetamol within ibuprofen's 6 h gap.
+@id("forbid_pcm_ibu_switch_without_advice")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  (context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.has_prior_pcm_dose == true &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.pcm_single_mg_per_kg_x100 > 0 &&
+   context.has_prior_ibu_dose == true &&
    context.hours_since_last_ibu_x10 < 60)
 };
 

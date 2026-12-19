@@ -23,7 +23,7 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
 | **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
 | **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
-| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **18 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
+| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **19 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
 | **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
 | **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
 
@@ -31,8 +31,8 @@ December in India means late-night pediatric fevers and half-used winter bottles
 
 | Medicine | Single dose | 24 h total | Minimum gap | Other |
 | --- | --- | --- | --- | --- |
-| Paracetamol | 15 mg/kg, never above 1000 mg | 60 mg/kg, never above 4000 mg | 4 h | — |
-| Ibuprofen | 10 mg/kg, never above 400 mg | 30 mg/kg, never above 1200 mg | 6 h | Blocked under 6 months |
+| Paracetamol | 15 mg/kg, never above 1000 mg | 60 mg/kg, never above 4000 mg | 4 h between paracetamol doses | Not within 6 h of ibuprofen |
+| Ibuprofen | 10 mg/kg, never above 400 mg | 30 mg/kg, never above 1200 mg | 6 h | Blocked under 6 months; not within 4 h of paracetamol |
 | Cetirizine, 2–5 years | 2.5 mg | 5 mg | 12 h | Under 2 years: ask a doctor |
 | Cetirizine, 6–11 years | 5 mg | 10 mg | 12 h | |
 | Cetirizine, 12 years and over | 10 mg | 10 mg | 24 h | |
@@ -41,7 +41,7 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | Levocetirizine, 12 years and over | 5 mg | 5 mg | 24 h | |
 | Anything else (mefenamic acid, CPM, PE, …) | — | — | — | **Not checked — ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
 
-Paracetamol and ibuprofen use the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). Cetirizine and levocetirizine use age-band limits from product labels (US FDA Drug Facts / prescribing information and UK SmPCs); where those labels differ, the stricter value is used (REQ-17). The limits are encoded as written; the app itself has not been clinically validated.
+Paracetamol and ibuprofen use the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). Cetirizine and levocetirizine use age-band limits from product labels (US FDA Drug Facts / prescribing information and UK SmPCs); where those labels differ, the stricter value is used (REQ-17). Each minimum gap applies to the next dose of that same medicine: the 4 h paracetamol gap, for example, does not block a cetirizine-only dose (Calpol leaflet and NHS: gap between paracetamol doses; Drugs.com and Patient.info list no cetirizine–paracetamol interaction). Switching between paracetamol and ibuprofen is blocked inside the other medicine's gap, because the NHS advises not giving them together and only alternating them if a doctor or nurse says to (REQ-03.4, `PCM_IBU_SWITCH_NEEDS_ADVICE`). Combination products such as Ibugesic Plus or Combiflam are checked against both limits; ask a pharmacist before using them in a child. The limits are encoded as written; the app itself has not been clinically validated.
 
 ### Family sharing, cabinet and reminders
 

@@ -97,3 +97,8 @@ def test_other_medicines_do_not_trip_antihistamine_rules() -> None:
     res = _check(60, {"paracetamol": 250.0}, [(5 * HOUR, {"cetirizine": 2.5})])
     assert res["verdict"] == "ALLOW"
     assert not any(code.startswith("ANTIHISTAMINE") for code in res["reasonCodes"])
+
+
+def test_cetirizine_two_hours_after_paracetamol_is_allowed() -> None:
+    res = _check(60, {"cetirizine": 2.5}, [(2 * 3600, {"paracetamol": 300.0})])
+    assert res["verdict"] == "ALLOW", res
