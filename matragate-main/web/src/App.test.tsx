@@ -23,9 +23,9 @@ describe("MATRAGATE 2 AM PWA", () => {
       expect(screen.getByText("UNDER_4_RESTRICTED_ITEM_ON_SHELF")).toBeInTheDocument();
     });
 
-    // AWS Live Proof HUD displays region, SymCC 13/13, and simulator mode badge
+    // AWS Live Proof HUD displays region, SymCC 14/14, and simulator mode badge
     expect(screen.getByText("AWS Live Proof HUD")).toBeInTheDocument();
-    expect(screen.getAllByText(/SymCC Formal Proofs: 13\/13 Verified/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/SymCC Formal Proofs: 14\/14 Verified/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText("LOCAL SIMULATOR").length).toBeGreaterThan(0);
     expect(screen.getByText("ap-south-1")).toBeInTheDocument();
   });

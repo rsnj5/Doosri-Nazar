@@ -32,6 +32,7 @@
 ### REQ-04 — Pediatric Regulatory Age Restrictions (Indian FDC & Infant Safety)
 - **REQ-04.1:** WHEN `context.contains_cpm_pe_fdc == true` AND `context.child_age_months < 48` (child under 4 years), THE SYSTEM SHALL return `DENY` with reason code `UNDER_4_RESTRICTED_FDC` and matched Cedar policy `forbid_under_4_cpm_pe_fdc`, citing MoHFW/CDSCO S.O. 4595(E) (Aug 2026) label restriction.
 - **REQ-04.2:** WHEN `context.ibu_single_mg_per_kg_x100 > 0` AND `context.child_age_months < 6` (infant under 6 months), THE SYSTEM SHALL return `DENY` with reason code `UNDER_6M_IBUPROFEN` and matched Cedar policy `forbid_under_6m_ibuprofen`.
+- **REQ-04.3:** WHEN `context.child_age_months < 3`, THE SYSTEM SHALL return `DENY` with reason code `UNDER_3M_DOCTOR_REQUIRED` and matched Cedar policy `forbid_under_3m_doctor_required`, for every medicine. Basis: UK paracetamol infant labels ("do not give to babies under 2 months"; 2–3 months only after vaccination or when over 4 kg and born after 37 weeks, conditions the app cannot verify) and NICE NG143 (fever ≥ 38 °C under 3 months is high risk for serious illness).
 - **Verification:** Rust `cedar-policy-symcc` Theorem `T4_under_4_cpm_pe_never_permitted` + `pytest` age boundary tests (`47` denied, `48` allowed).
 
 ### REQ-05 — Fail-Closed Label Integrity & Emergency Kill Switch Dominance
@@ -127,7 +128,7 @@
 | `REQ-01` | `forbid_single_dose_exceeded` | `symcc::T1` + `pytest` | P2 |
 | `REQ-02` | `forbid_cumulative_24h_exceeded` | `symcc::T2` + `pytest` | P2 |
 | `REQ-03` | `forbid_min_interval_violated` | `symcc::T3` + `pytest` | P2 |
-| `REQ-04` | `forbid_under_4_cpm_pe_fdc`, `forbid_under_6m_ibuprofen` | `symcc::T4` + `pytest` | P2 |
+| `REQ-04` | `forbid_under_4_cpm_pe_fdc`, `forbid_under_6m_ibuprofen`, `forbid_under_3m_doctor_required` | `symcc::T4`, `T4b`, `T4c` + `pytest` | P2 |
 | `REQ-05` | `forbid_unverified_or_clipped_label`, `forbid_kill_switch_active` | `symcc::T5`, `T6`, `T7` | P2 |
 | `REQ-06` | `forbid_unsafe_tablet_split` | `symcc::T8` + `pytest` | P2 |
 | `REQ-07` | `openapi.yaml` (`/v1/evaluate`) | `services/agent/tests/test_corroboration.py` | P3 |

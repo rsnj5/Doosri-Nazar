@@ -64,6 +64,10 @@ def build_explanation_text(
             )
         if "UNDER_6M_IBUPROFEN" in reason_codes:
             reasons_hi.append("6 माह से कम उम्र के शिशुओं में इबुप्रोफेन प्रतिबंधित है।")
+        if "UNDER_3M_DOCTOR_REQUIRED" in reason_codes:
+            reasons_hi.append(
+                "3 माह से कम उम्र के शिशु को कोई भी दवा देने से पहले डॉक्टर से बात करें। इस उम्र में बुखार गंभीर हो सकता है।"
+            )
         if "SINGLE_DOSE_EXCEEDED" in reason_codes:
             reasons_hi.append(
                 f"एकल खुराक {pcm_single:g} mg/kg है जो सुरक्षित सीमा {pcm_cap:g} mg/kg से अधिक है (ड्रॉप्स और सिरप की सांद्रता में अंतर जांचें)।"
@@ -108,6 +112,10 @@ def build_explanation_text(
         )
     if "UNDER_6M_IBUPROFEN" in reason_codes:
         reasons_en.append("Ibuprofen is restricted in infants under 6 months of age.")
+    if "UNDER_3M_DOCTOR_REQUIRED" in reason_codes:
+        reasons_en.append(
+            "Babies under 3 months need a doctor before any medicine: fever at this age can be a sign of serious illness."
+        )
     if "SINGLE_DOSE_EXCEEDED" in reason_codes:
         reasons_en.append(
             f"Proposed single dose delivers {pcm_single:g} mg/kg paracetamol, exceeding the {pcm_cap:g} mg/kg single-dose cap (check drops vs syrup strength)."

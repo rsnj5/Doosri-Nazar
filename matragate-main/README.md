@@ -23,7 +23,7 @@ December in India means late-night pediatric fevers and half-used winter bottles
 | **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
 | **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
 | **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
-| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **13 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
+| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **14 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
 | **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
 | **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
 

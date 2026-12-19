@@ -1,7 +1,7 @@
 {
   "verified": true,
   "solver": "This is cvc5 version 1.1.2",
-  "policySha256": "72b190581b7f01cb66d391d812e466779c1659abbf7981c41057fe3783510946",
+  "policySha256": "adb2182f5451daffb5c636cd4f5b3719c8014cde6b32bf463c2b510605d5e445",
   "schemaSha256": "679371f99b5bcb15b739980efdb3e1cf781ade1bf2727f9d4172cae5862acf57",
   "theorems": [
     {
@@ -63,6 +63,17 @@
       "id": "T4b_under_6m_ibuprofen_never_permitted",
       "requirement": "REQ-04.2",
       "description": "No ibuprofen dose can ever be permitted for an infant under 6 months",
+      "requestEnvs": [
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
+      ],
+      "counterexamples": 0,
+      "proved": true
+    },
+    {
+      "id": "T4c_under_3m_never_permitted",
+      "requirement": "REQ-04.3",
+      "description": "No dose can ever be permitted for a baby under 3 months (doctor required)",
       "requestEnvs": [
         "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
         "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"

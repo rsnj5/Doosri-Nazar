@@ -1087,6 +1087,7 @@ export class LocalMatraGateSimulator {
     }
     if (c.contains_cpm_pe_fdc && c.child_age_months < 48) deny("UNDER_4_RESTRICTED_FDC", "forbid_under_4_cpm_pe_fdc");
     if (c.ibu_single_mg_per_kg_x100 > 0 && c.child_age_months < 6) deny("UNDER_6M_IBUPROFEN", "forbid_under_6m_ibuprofen");
+    if (c.child_age_months < 3) deny("UNDER_3M_DOCTOR_REQUIRED", "forbid_under_3m_doctor_required");
     if (c.is_split_tablet && (c.is_non_splittable || c.child_age_months < 144)) {
       deny("UNSAFE_TABLET_SPLIT", "forbid_unsafe_tablet_split");
     }
@@ -1329,6 +1330,9 @@ function buildSimExplanation(
     if (reasonCodes.includes("UNDER_6M_IBUPROFEN")) {
       parts.push("6 माह से कम उम्र में आइबुप्रोफेन नहीं दिया जाता।");
     }
+    if (reasonCodes.includes("UNDER_3M_DOCTOR_REQUIRED")) {
+      parts.push("3 माह से कम उम्र के शिशु को कोई भी दवा देने से पहले डॉक्टर से बात करें। इस उम्र में बुखार गंभीर हो सकता है।");
+    }
     if (reasonCodes.includes("UNSAFE_TABLET_SPLIT")) {
       parts.push("बच्चे के लिए वयस्क या नॉन-स्प्लिटेबल गोली तोड़ना असुरक्षित है।");
     }
@@ -1374,6 +1378,9 @@ function buildSimExplanation(
   }
   if (reasonCodes.includes("UNDER_6M_IBUPROFEN")) {
     parts.push("Ibuprofen is blocked for babies under 6 months.");
+  }
+  if (reasonCodes.includes("UNDER_3M_DOCTOR_REQUIRED")) {
+    parts.push("Babies under 3 months need a doctor before any medicine: fever at this age can be serious.");
   }
   if (reasonCodes.includes("UNSAFE_TABLET_SPLIT")) {
     parts.push("Splitting an adult or non-splittable tablet for a young child is unsafe.");

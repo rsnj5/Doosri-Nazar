@@ -228,3 +228,12 @@ def test_req03_ibuprofen_min_interval_six_hours() -> None:
         _safe_context(child_age_months=60, has_prior_ibu_dose=True, hours_since_last_ibu_x10=10)
     )
     assert pcm_only["verdict"] == "ALLOW"
+
+
+def test_req04_under_3_months_needs_a_doctor() -> None:
+    for age in (0, 1, 2):
+        res = _eval(_safe_context(child_age_months=age))
+        assert res["verdict"] == "DENY"
+        assert "UNDER_3M_DOCTOR_REQUIRED" in res["reasonCodes"]
+        assert "forbid_under_3m_doctor_required" in res["cedarPoliciesTriggered"]
+    assert _eval(_safe_context(child_age_months=3))["verdict"] == "ALLOW"

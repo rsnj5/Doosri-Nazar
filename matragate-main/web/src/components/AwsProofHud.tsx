@@ -39,7 +39,7 @@ export function AwsProofHud({ awsProof, isLiveAws }: AwsProofHudProps) {
         <div className="flex items-center gap-2 text-xs text-slate-400">
           <span className="hidden sm:inline font-mono text-emerald-400">
             {awsProof.symccVerified
-              ? "SymCC Formal Proofs: 13/13 Verified"
+              ? "SymCC Formal Proofs: 14/14 Verified"
               : "SymCC Formal Proofs: Unverified"}
           </span>
           {expanded ? (
@@ -95,7 +95,7 @@ export function AwsProofHud({ awsProof, isLiveAws }: AwsProofHudProps) {
             </div>
             <div className="font-mono font-semibold text-emerald-400 mt-0.5">
               {awsProof.symccVerified
-                ? "SymCC Formal Proofs: 13/13 Verified"
+                ? "SymCC Formal Proofs: 14/14 Verified"
                 : "SymCC Formal Proofs: Unverified"}
             </div>
           </div>

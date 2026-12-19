@@ -313,6 +313,12 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
             "context.ibu_single_mg_per_kg_x100 > 0 && context.child_age_months < 6",
         ),
         (
+            "T4c_under_3m_never_permitted",
+            "REQ-04.3",
+            "No dose can ever be permitted for a baby under 3 months (doctor required)",
+            "context.child_age_months < 3",
+        ),
+        (
             "T5_unverified_label_never_permitted",
             "REQ-05.1",
             "No unverified label or OCR confidence < 85% can ever be permitted",

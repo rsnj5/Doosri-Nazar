@@ -185,12 +185,23 @@ async fn t11_unchecked_ingredient_never_permitted() {
 }
 
 #[tokio::test]
+async fn t4c_under_3m_never_permitted() {
+    run_disjoint_proof(
+        "T4c_under_3m_never_permitted",
+        "REQ-04.3",
+        "No dose permitted for a baby under 3 months",
+        "context.child_age_months < 3",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn z_emit_verified_proof_report() {
     let report = run_all_proofs_and_build_report()
         .await
         .unwrap_or_else(|e| panic!("Formal SMT verification failed: {e}"));
     assert!(report.verified);
-    assert!(report.theorems.len() >= 13);
+    assert!(report.theorems.len() >= 14);
     assert!(report.theorems.iter().all(|t| t.proved && t.counterexamples == 0));
 
     let (_, _, report_path) = repo_paths();

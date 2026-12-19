@@ -83,6 +83,18 @@ forbid(
   context.child_age_months < 6
 };
 
+// REQ-04.3: under 3 months every dose needs a doctor. Paracetamol labels say "do not give
+// under 2 months" and allow 2-3 months only in narrow cases the app cannot verify; NICE NG143
+// treats fever >= 38 C under 3 months as high risk for serious illness.
+@id("forbid_under_3m_doctor_required")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.child_age_months < 3
+};
+
 @id("forbid_unsafe_tablet_split")
 forbid(
   principal is MatraGate::Caregiver,

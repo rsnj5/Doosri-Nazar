@@ -624,6 +624,10 @@ when { context.duplicate_window_active == true };
 @id("forbid_unchecked_ingredient")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when { context.has_unchecked_ingredient == true };
+
+@id("forbid_under_3m_doctor_required")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { context.child_age_months < 3 };
 """.strip()
 
 POLICY_TO_REASON: dict[str, str] = {
@@ -634,6 +638,7 @@ POLICY_TO_REASON: dict[str, str] = {
     "forbid_min_interval_violated": "MIN_INTERVAL_VIOLATED",
     "forbid_under_4_cpm_pe_fdc": "UNDER_4_RESTRICTED_FDC",
     "forbid_under_6m_ibuprofen": "UNDER_6M_IBUPROFEN",
+    "forbid_under_3m_doctor_required": "UNDER_3M_DOCTOR_REQUIRED",
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
     "forbid_unchecked_ingredient": "NO_DOSE_RULE",
