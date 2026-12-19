@@ -54,6 +54,12 @@ _NOISE_MARKER_RE = re.compile(
 _COMPOSITION_HEADER_RE = re.compile(
     r"\beach\s+(?:(\d+(?:\.\d+)?)\s*)?ml\b.*?\bcontains?\b", re.IGNORECASE
 )
+# "Each tablet contains", "Each film coated tablet contains", "Each hard gelatin capsule contains"
+_SOLID_HEADER_RE = re.compile(
+    r"\beach\s+(?:[a-z-]+\s+){0,3}(?:tablet|capsule)s?\b.*?\bcontains?\b", re.IGNORECASE
+)
+# Pharmacopoeia suffixes and salt-form words that are not part of an ingredient's identity.
+_NAME_NOISE_RE = re.compile(r"\b(?:i\.?\s*p|b\.?\s*p|u\.?\s*s\.?\s*p|ph\.?\s*eur)\b\.?", re.IGNORECASE)
 # A strength is a number immediately followed by "mg", optionally "/ml" or "/5 ml".
 # Bare volumes ("15 ml") and bare numbers never count as strengths.
 _STRENGTH_RE = re.compile(
@@ -89,6 +95,13 @@ def _salt_positions(line_norm: str, candidates: list[str]) -> list[int]:
         for m in re.finditer(rf"(?:^|\s){re.escape(cand)}(?=\s|$)", line_norm):
             positions.append(m.start())
     return sorted(positions)
+
+
+def _plain_ingredient_name(raw_name: str) -> str:
+    """'Caffeine (Anhydrous) IP' -> 'caffeine'; keeps multi-word names such as 'mefenamic acid'."""
+    no_parens = re.sub(r"\([^)]*\)", " ", raw_name)
+    no_suffix = _NAME_NOISE_RE.sub(" ", no_parens)
+    return _normalize_text(no_suffix).strip(" .")
 
 
 def _extract_mg_per_unit(ing: dict[str, Any]) -> float | None:
@@ -139,10 +152,14 @@ def _find_matching_strength_token(
     others = sorted({c for c in other_salt_candidates if c}, key=len, reverse=True)
 
     block_basis: float | None = None
+    in_block = False
     for idx, raw in enumerate(cleaned):
         header = _COMPOSITION_HEADER_RE.search(raw)
         if header:
             block_basis = float(header.group(1)) if header.group(1) else 1.0
+            in_block = True
+        elif _SOLID_HEADER_RE.search(raw):
+            in_block = True
 
         name_positions = _salt_positions(normalized[idx], cands)
         if not name_positions:
@@ -163,7 +180,7 @@ def _find_matching_strength_token(
             name_raw_pos = min(hits, default=0)
             after = [t for t in tokens if t[0] >= name_raw_pos]
             chosen = after[0] if after else tokens[-1]
-        elif block_basis is not None and idx + 1 < len(cleaned):
+        elif in_block and idx + 1 < len(cleaned):
             nxt_tokens = _strength_tokens(cleaned[idx + 1])
             if nxt_tokens and not _salt_positions(normalized[idx + 1], others + cands):
                 chosen = nxt_tokens[0]
@@ -246,14 +263,41 @@ def corroborate_extraction(
         mg_per_unit = _extract_mg_per_unit(ing)
 
         if canonical is None:
-            all_corroborated = False
-            if raw_name:
-                normalized_ingredients.append(
-                    {
-                        "name": _normalize_text(raw_name).replace(" ", "_") or "unknown",
-                        **({"mgPerUnit": mg_per_unit} if mg_per_unit is not None else {}),
-                    }
+            # An ingredient the app has no dose rule for. It still has to be read correctly
+            # (name and mg both printed on the label) for the label to count as verified; the
+            # dose engine then refuses it with NO_DOSE_RULE instead of "unverifiable label".
+            plain = _plain_ingredient_name(raw_name)
+            if not plain:
+                all_corroborated = False
+                continue
+            if _find_matching_salt_token(plain, raw_name, {}, textract_norm):
+                matched_tokens.append(plain)
+            else:
+                all_corroborated = False
+            strength_token = None
+            if mg_per_unit is not None:
+                others = [
+                    alias
+                    for other, aliases in salt_aliases.items()
+                    for alias in (other, *aliases)
+                ]
+                strength_token = _find_matching_strength_token(
+                    mg_per_unit,
+                    formulation,
+                    list(textract_lines or []),
+                    [_normalize_text(c) for c in (plain, raw_name) if c],
+                    [_normalize_text(c) for c in others if c],
                 )
+            if strength_token:
+                matched_tokens.append(strength_token)
+            else:
+                all_corroborated = False
+            normalized_ingredients.append(
+                {
+                    "name": plain.replace(" ", "_"),
+                    **({"mgPerUnit": round(mg_per_unit, 4)} if mg_per_unit is not None else {}),
+                }
+            )
             continue
 
         salt_token = _find_matching_salt_token(canonical, raw_name, salt_aliases, textract_norm)

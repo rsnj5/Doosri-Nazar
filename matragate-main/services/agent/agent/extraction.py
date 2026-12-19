@@ -39,7 +39,9 @@ CRITICAL FAIL-CLOSED RULES:
 1. If the image is a scissor-cut blister strip, obscured by foil glare, blurry, or missing the active salt OR mg strength, set "labelCompleteness": "clipped" (or "unreadable") and "confidencePct" < 70.
 2. NEVER guess or fill in mg strength from brand memory when foil text is physically clipped or illegible.
 3. For "Each 5 ml contains: Paracetamol IP 120 mg", divide by 5 and return mgPerUnit: 24.0.
-4. Never guess an expiry date. If only a MFG date is visible, return "expiry": null.
+4. A capsule counts as "tablet" (mgPerUnit is mg per capsule).
+5. List EVERY active ingredient printed in the composition, including ones such as caffeine.
+6. Never guess an expiry date. If only a MFG date is visible, return "expiry": null.
 """
 
 

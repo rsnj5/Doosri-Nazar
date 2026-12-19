@@ -265,3 +265,63 @@ def test_req07_salt_and_strength_split_across_lines_inside_composition_block() -
     result = corroborate_extraction(nova, textract_lines, aliases, catalog_product=None)
     assert result["labelVerified"] is True
     assert "120mg/5ml" in result["textractTokensMatched"]
+
+
+def test_label_with_ingredient_without_dose_rule_is_verified_and_named() -> None:
+    """A well-read label is verified even if one salt has no dose rule; the dose engine refuses it."""
+    nova = {
+        "brandName": "Saridon",
+        "formulation": "tablet",
+        "labelCompleteness": "complete",
+        "confidencePct": 95,
+        "ingredients": [
+            {"name": "Paracetamol IP", "mgPerUnit": 250.0},
+            {"name": "Caffeine (Anhydrous) IP", "mgPerUnit": 50.0},
+        ],
+    }
+    lines = ["Each uncoated tablet contains:", "Paracetamol IP 250 mg", "Caffeine (Anhydrous) IP 50 mg"]
+    result = corroborate_extraction(nova, lines, get_salt_aliases())
+    assert result["labelVerified"] is True
+    assert [i["name"] for i in result["ingredients"]] == ["paracetamol", "caffeine"]
+    assert result["ingredients"][1]["mgPerUnit"] == 50.0
+
+
+def test_unknown_ingredient_with_unprinted_strength_still_fails_closed() -> None:
+    nova = {
+        "brandName": "Saridon",
+        "formulation": "tablet",
+        "labelCompleteness": "complete",
+        "confidencePct": 95,
+        "ingredients": [
+            {"name": "Paracetamol IP", "mgPerUnit": 250.0},
+            {"name": "Caffeine IP", "mgPerUnit": 50.0},
+        ],
+    }
+    lines = ["Each uncoated tablet contains:", "Paracetamol IP 250 mg", "Caffeine IP"]
+    assert corroborate_extraction(nova, lines, get_salt_aliases())["labelVerified"] is False
+
+
+def test_tablet_strength_on_the_line_below_inside_tablet_composition_block() -> None:
+    nova = {
+        "brandName": "Calpol 650",
+        "formulation": "tablet",
+        "labelCompleteness": "complete",
+        "confidencePct": 92,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 650.0}],
+    }
+    lines = ["CALPOL 650", "Each film coated tablet contains:", "Paracetamol IP", "650 mg"]
+    result = corroborate_extraction(nova, lines, get_salt_aliases())
+    assert result["labelVerified"] is True
+    assert "650" in result["textractTokensMatched"]
+
+
+def test_tablet_strength_on_next_line_outside_a_composition_block_does_not_count() -> None:
+    nova = {
+        "brandName": "Calpol 650",
+        "formulation": "tablet",
+        "labelCompleteness": "complete",
+        "confidencePct": 92,
+        "ingredients": [{"name": "Paracetamol IP", "mgPerUnit": 650.0}],
+    }
+    lines = ["CALPOL 650", "Paracetamol IP", "650 mg"]
+    assert corroborate_extraction(nova, lines, get_salt_aliases())["labelVerified"] is False
