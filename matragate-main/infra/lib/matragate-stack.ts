@@ -32,6 +32,7 @@ export class MatraGateStack extends cdk.Stack {
   public readonly policyEvaluationErrorAlarm: cloudwatch.Alarm;
   public readonly userPool: cognito.UserPool;
   public readonly userPoolClient: cognito.UserPoolClient;
+  private googleSignInClient?: cognito.CfnUserPoolClient;
 
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -76,6 +77,40 @@ export class MatraGateStack extends cdk.Stack {
       idTokenValidity: cdk.Duration.hours(1),
       refreshTokenValidity: cdk.Duration.days(30),
     });
+    // 1c. Optional "Continue with Google" (deploy with -c googleClientId=...). The Google client
+    // secret is read from Secrets Manager at deploy time and never appears in the template or git.
+    const googleClientId = (this.node.tryGetContext('googleClientId') as string | undefined)?.trim();
+    if (googleClientId) {
+      const google = new cognito.UserPoolIdentityProviderGoogle(this, 'GoogleSignIn', {
+        userPool: this.userPool,
+        clientId: googleClientId,
+        clientSecretValue: cdk.SecretValue.secretsManager(
+          (this.node.tryGetContext('googleClientSecretName') as string | undefined) ??
+            'matragate/google-oauth-client-secret',
+        ),
+        scopes: ['openid', 'email', 'profile'],
+        attributeMapping: {
+          email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+          emailVerified: cognito.ProviderAttribute.GOOGLE_EMAIL_VERIFIED,
+          fullname: cognito.ProviderAttribute.GOOGLE_NAME,
+        },
+      });
+      const domainPrefix =
+        (this.node.tryGetContext('authDomainPrefix') as string | undefined) ?? `matragate-${cdk.Aws.ACCOUNT_ID}`;
+      const domain = this.userPool.addDomain('ParentsSignInDomain', { cognitoDomain: { domainPrefix } });
+      const cfnClient = this.userPoolClient.node.defaultChild as cognito.CfnUserPoolClient;
+      cfnClient.supportedIdentityProviders = ['COGNITO', 'Google'];
+      cfnClient.allowedOAuthFlows = ['code'];
+      cfnClient.allowedOAuthFlowsUserPoolClient = true;
+      cfnClient.allowedOAuthScopes = ['openid', 'email', 'profile'];
+      this.userPoolClient.node.addDependency(google);
+      this.googleSignInClient = cfnClient;
+      new cdk.CfnOutput(this, 'SignInDomain', {
+        value: domain.baseUrl(),
+        description: 'Set as VITE_COGNITO_DOMAIN when building the app (enables Continue with Google)',
+      });
+    }
+
     cdk.Validations.of(this.userPool).acknowledge({
       id: 'AwsSolutions-COG2',
       reason:
@@ -616,6 +651,18 @@ export class MatraGateStack extends cdk.Stack {
         treatMissingData: cloudwatch.TreatMissingData.BREACHING,
       },
     );
+
+    // Where Google sign-in may return to: the hosted web app, the Android app's own link,
+    // and (for local testing) the Vite dev server.
+    if (this.googleSignInClient) {
+      const returnUrls = [
+        `https://${this.pwaDistribution.distributionDomainName}/`,
+        'com.matragate.app://auth',
+        'http://localhost:5173/',
+      ];
+      this.googleSignInClient.callbackUrLs = returnUrls;
+      this.googleSignInClient.logoutUrLs = returnUrls;
+    }
 
     // 10. Stack Outputs
     new cdk.CfnOutput(this, 'HttpApiEndpoint', {
