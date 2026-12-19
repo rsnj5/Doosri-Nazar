@@ -90,7 +90,24 @@ export interface Reminder {
   resolvedBy?: string;
   resolvedAt?: string;
   doseId?: string;
+  /** Planned mg of each ingredient (used to check the child's other reminders). */
+  ingredientsMg?: Record<string, number>;
 }
+
+/** One child in the family (a family can have several). */
+export interface ChildSummary {
+  childId: string;
+  name: string;
+  ageMonths: number;
+  weightKg: number;
+  profileSet: boolean;
+}
+
+/** What a reminder for a checked medicine can use (reminders need a saved medicine). */
+export type ReminderSource =
+  | { cabinetProductId: string }
+  | { cabinetToken: string }
+  | { catalogProductId: string };
 
 export interface ReminderInput {
   dueAt: string;
@@ -226,6 +243,7 @@ export interface EvaluateResponse {
   expectedVersion: number;
   identificationCandidates: IdentificationCandidate[];
   cabinetOffer: CabinetOffer | null;
+  reminderSource?: ReminderSource | null;
   disclaimer: string;
   awsProof: AwsProof;
 }

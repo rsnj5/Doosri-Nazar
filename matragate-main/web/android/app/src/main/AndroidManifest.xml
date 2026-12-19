@@ -49,4 +49,6 @@
     <!-- Photographing medicine labels. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Dose reminders ring at the time that was set, even when the phone is idle. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 </manifest>

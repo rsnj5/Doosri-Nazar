@@ -173,7 +173,8 @@ Android Studio opens; press **Run** with the phone connected by USB (developer m
 
 Notes:
 - Google sign-in opens in a secure browser tab and comes back to the app through `com.matragate.app://auth`, which the stack already allows.
-- Phone notifications for reminders use web push, which works in the website but not inside the Android app yet. Reminders still show in the app.
+- Reminders ring on the phone as Android notifications. The first time a reminder is set, Android asks to allow notifications; allow it. They are scheduled on each phone after the app has been opened, so ask your partner to open the app once after you set a reminder. "Dose logged" alerts from the other parent still need the website's web push.
+- **Read aloud** uses the phone's text-to-speech voice. For Hindi, install the Hindi voice in Android Settings → Text-to-speech (Google) if it isn't there.
 - The APK is a debug build, fine for testing and judging. Publishing on the Play Store needs a signed release build.
 
 ## Updating and removing

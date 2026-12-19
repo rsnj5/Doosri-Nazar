@@ -41,7 +41,7 @@ describe("MatraGate app", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await screen.findByText(/Check a dose before giving it/);
-    expect(screen.getByText("Riya")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Riya" })).toBeInTheDocument();
     expect(screen.getByText(/2 yr 4 mo · 13 kg/)).toBeInTheDocument();
     expect(screen.getByText(/No medicines saved yet/)).toBeInTheDocument();
     for (const technical of [/AWS/, /Cedar/, /SymCC/, /Textract/, /LOCAL SIMULATOR/, /Simulate/, /Demo/]) {
@@ -205,6 +205,7 @@ describe("MatraGate app", () => {
 
   it("reminders: refuse a time before the minimum gap; Given needs a logged dose; other parent sees 409", async () => {
     const sim = localSimulator;
+    await setUpChild();
     await sim.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Dad" });
     const ev = await sim.evaluateDose({
       familyId: "fam-home",
@@ -278,5 +279,72 @@ describe("MatraGate app", () => {
     const { mustNotSplit } = await import("./simulator");
     expect(mustNotSplit("Pantosec D SR")).toBe(true);
     expect(mustNotSplit("Dolo-650")).toBe(false);
+  });
+
+  it("after logging a dose, offers the next reminder under the verdict; Given then logs it", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
+    render(<App />);
+    await checkFromHome(/Calpol Paediatric Suspension/i, "5");
+    await screen.findByText("OK to give");
+    fireEvent.click(screen.getByRole("button", { name: /I gave this dose/i }));
+    await screen.findByText(/Set a reminder for Riya's next dose/);
+    // The verdict stays on screen above the offer.
+    expect(screen.getByText("OK to give")).toBeInTheDocument();
+
+    const offer = screen.getByRole("form", { name: "Set a reminder" });
+    await waitFor(() => expect(within(offer).getByRole("button", { name: /^Earliest/ })).toHaveClass("chip-on"));
+    fireEvent.click(within(offer).getByRole("button", { name: "Set reminder" }));
+    await screen.findByText(/Reminder set for/);
+    const panel = screen.getByRole("region", { name: "Dose reminders" });
+    await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
+
+    // Giving it early is refused at "Given": the first dose was only just logged.
+    fireEvent.click(within(panel).getByRole("button", { name: "Given" }));
+    await within(panel).findByText(/Something changed since this reminder was set/);
+    expect((await localSimulator.getChildLedger("fam-home", "child-1")).doses).toHaveLength(1);
+  });
+
+  it("a too-soon dose offers a reminder for when it is OK, and 'Not given' offers the next one", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
+    const ev = await localSimulator.evaluateDose({
+      familyId: "fam-home", childId: "child-1", caregiverId: "Mom",
+      cabinetProductId: "calpol_paediatric_syrup_120", proposedAmount: 5, proposedUnit: "ml", language: "en",
+    });
+    if (!ev.ok || !ev.data.evalToken) throw new Error("expected ALLOW");
+    await localSimulator.commitDose({
+      familyId: "fam-home", childId: "child-1", caregiverId: "Mom",
+      evalToken: ev.data.evalToken, expectedVersion: ev.data.expectedVersion, idempotencyKey: "k-soon",
+    });
+    render(<App />);
+    await checkFromHome(/Calpol Paediatric Suspension/i, "5");
+    await screen.findByText("Don't give this dose");
+    await screen.findByText("Remind me when it's OK to give");
+    fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    const panel = screen.getByRole("region", { name: "Dose reminders" });
+    await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
+
+    fireEvent.click(within(panel).getByRole("button", { name: "Not given" }));
+    await within(panel).findByText(/marked as not given/);
+    expect(within(panel).getByText("Set the next reminder?")).toBeInTheDocument();
+  });
+
+  it("a family can add a second child and switch between them", async () => {
+    await setUpChild();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Riya" });
+    fireEvent.click(screen.getByRole("button", { name: "Add child" }));
+    fireEvent.change(screen.getByLabelText("Child Name"), { target: { value: "Kabir" } });
+    fireEvent.change(screen.getByLabelText("Age in years"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Age months"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Weight in kg"), { target: { value: "18" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("heading", { name: "Kabir" });
+    expect(screen.getByText(/5 years · 18 kg/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Riya/ }));
+    await screen.findByRole("heading", { name: "Riya" });
+    expect(await localSimulator.listChildren("fam-home")).toHaveLength(2);
   });
 });

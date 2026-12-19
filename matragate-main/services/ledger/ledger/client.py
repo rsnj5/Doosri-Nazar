@@ -375,6 +375,8 @@ def _normalize_reminder(raw: dict[str, Any]) -> dict[str, Any]:
     for key in ("cabinetProductId", "note", "resolvedBy", "resolvedAt", "doseId"):
         if raw.get(key):
             out[key] = str(raw[key])
+    if isinstance(raw.get("ingredientsMg"), dict):
+        out["ingredientsMg"] = {str(k): float(v) for k, v in raw["ingredientsMg"].items()}
     return out
 
 
@@ -408,7 +410,20 @@ def _build_reminder(
         item["cabinetProductId"] = str(reminder["cabinetProductId"])
     if reminder.get("note"):
         item["note"] = str(reminder["note"])[:140]
+    if isinstance(reminder.get("ingredientsMg"), dict):
+        # The planned amount of each ingredient, so later reminders are checked against it.
+        item["ingredientsMg"] = {str(k): float(v) for k, v in reminder["ingredientsMg"].items()}
     return item
+
+
+def _child_summary(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "childId": str(raw["childId"]),
+        "name": str(raw.get("name") or ""),
+        "ageMonths": int(raw["ageMonths"]),
+        "weightKg": float(raw["weightKg"]),
+        "profileSet": bool(str(raw.get("name") or "").strip()),
+    }
 
 
 class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
@@ -508,6 +523,12 @@ class LedgerClient(DynamoMembershipMixin, DynamoPushMixin):
             "updatedAt": updated_at,
             "profileSet": True,
         }
+
+    def list_children(self, family_id: str) -> list[dict[str, Any]]:
+        """Every child profile in the family, oldest first by ID."""
+        rows = self._query_prefix(f"FAMILY#{family_id}", "CHILD#")
+        kids = [_child_summary(r) for r in rows if r.get("entityType") == "CHILD_PROFILE"]
+        return sorted(kids, key=lambda c: c["childId"])
 
     def get_child_ledger(
         self,
@@ -1058,6 +1079,13 @@ class InMemoryLedgerClient(InMemoryMembershipMixin, InMemoryPushMixin):
             }
             self._profiles[(str(family_id), str(child_id))] = profile
             return copy.deepcopy(profile)
+
+    def list_children(self, family_id: str) -> list[dict[str, Any]]:
+        with self._lock:
+            kids = [
+                _child_summary(p) for (fam, _), p in self._profiles.items() if fam == str(family_id)
+            ]
+        return sorted(kids, key=lambda c: c["childId"])
 
     def get_child_ledger(
         self,

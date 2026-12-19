@@ -28,6 +28,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
 
+  /v1/families/{familyId}/children:
+    get:
+      operationId: listChildren
+      summary: Every child in the family (a family can have several)
+      parameters:
+        - $ref: "#/components/parameters/FamilyId"
+      responses:
+        "200":
+          description: Children, ordered by childId
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [children]
+                properties:
+                  children:
+                    type: array
+                    items:
+                      type: object
+                      required: [childId, name, ageMonths, weightKg, profileSet]
+                      properties:
+                        childId:
+                          type: string
+                        name:
+                          type: string
+                        ageMonths:
+                          type: integer
+                        weightKg:
+                          type: number
+                        profileSet:
+                          type: boolean
+
   /v1/families/{familyId}/children/{childId}:
     put:
       operationId: upsertChildProfile
@@ -208,7 +240,10 @@ paths:
   /v1/families/{familyId}/children/{childId}/reminders:
     post:
       operationId: createReminder
-      summary: Set a next-dose reminder (due within 48 h, never before the minimum gap)
+      summary: >
+        Set a reminder for a saved medicine (due within 48 h). The planned dose gets the full
+        safety check for its due time, counting doses already given and the child's other
+        pending reminders; a later reminder it would make unsafe is a clash.
       parameters:
         - $ref: "#/components/parameters/FamilyId"
         - $ref: "#/components/parameters/ChildId"
@@ -227,8 +262,10 @@ paths:
                 $ref: "#/components/schemas/Reminder"
         "400":
           description: >
-            INVALID_DUE_AT, INVALID_AMOUNT, or TOO_EARLY (the response then carries earliestAt,
-            the first time the minimum gap allows for the medicine's ingredients)
+            INVALID_REQUEST, MEDICINE_REQUIRED, PROFILE_NOT_SET, UNIT_MISMATCH,
+            TOO_EARLY (with earliestAt, the first time the minimum gap allows),
+            REMINDER_NOT_SAFE (with reasonCodes) or REMINDER_CLASH (with reasonCodes and
+            clashWith {displayName, dueAt}, the later reminder it would make unsafe)
           content:
             application/json:
               schema:
@@ -237,7 +274,9 @@ paths:
   /v1/families/{familyId}/children/{childId}/reminders/{reminderId}/resolve:
     post:
       operationId: resolveReminder
-      summary: Mark a reminder "given" (must reference a logged dose) or "skipped" (not given)
+      summary: >
+        Mark a reminder "given" or "skipped" (not given). "Given" without doseId logs the
+        planned dose, after re-checking it against the ledger as it is now.
       parameters:
         - $ref: "#/components/parameters/FamilyId"
         - $ref: "#/components/parameters/ChildId"
@@ -261,7 +300,9 @@ paths:
                   type: string
                 doseId:
                   type: string
-                  description: Required for "given"; the dose must already be in the ledger.
+                  description: >
+                    Optional for "given": a dose already logged by a scan. Without it the
+                    server logs the reminder's dose (one dose per reminder).
       responses:
         "200":
           description: Resolved reminder
@@ -270,11 +311,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/Reminder"
         "400":
-          description: DOSE_NOT_LOGGED
+          description: DOSE_NOT_LOGGED (the doseId given is not in the ledger)
         "404":
           description: Reminder not found
         "409":
-          description: ALREADY_RESOLVED (the other parent resolved it first)
+          description: >
+            ALREADY_RESOLVED (the other parent resolved it first), NOT_SAFE_NOW (something
+            changed since it was set; reasonCodes and, for a gap, earliestAt) or MEDICINE_REMOVED
 
   /v1/catalog:
     get:
@@ -659,7 +702,7 @@ components:
 
     ReminderInput:
       type: object
-      required: [dueAt, proposedAmount, proposedUnit, createdBy]
+      required: [dueAt, proposedAmount, proposedUnit, createdBy, cabinetProductId]
       properties:
         dueAt:
           type: string
@@ -702,6 +745,11 @@ components:
               format: date-time
             doseId:
               type: string
+            ingredientsMg:
+              type: object
+              additionalProperties:
+                type: number
+              description: Planned mg of each ingredient, used to check other reminders
             pushScheduled:
               type: boolean
               description: >
@@ -981,6 +1029,21 @@ components:
           description: Short list for the picker when the medicine could not be identified (cabinet first)
           items:
             $ref: "#/components/schemas/IdentificationCandidate"
+        reminderSource:
+          description: >
+            What a reminder for this medicine can use: a saved medicine (cabinetProductId),
+            or one to save first (cabinetToken, or catalogProductId for a picked product).
+            Null when the medicine was not identified.
+          oneOf:
+            - type: "null"
+            - type: object
+              properties:
+                cabinetProductId:
+                  type: string
+                cabinetToken:
+                  type: string
+                catalogProductId:
+                  type: string
         cabinetOffer:
           description: Offered only after a label-verified scan of a product not yet in the cabinet
           oneOf:

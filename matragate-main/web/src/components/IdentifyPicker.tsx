@@ -62,7 +62,7 @@ export function CatalogSearch({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={placeholder}
-          className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+          className="w-full rounded-xl border border-white/15 bg-black/30 py-1.5 pl-8 pr-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
         />
       </label>
       {results.length > 0 && (
@@ -72,7 +72,7 @@ export function CatalogSearch({
               <button
                 type="button"
                 onClick={() => onPick(p)}
-                className="w-full rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs hover:border-sky-500/50"
+                className="w-full rounded-xl border border-white/10 bg-black/20 px-2.5 py-1.5 text-left text-xs hover:border-sky-500/50"
               >
                 <span className="font-semibold text-slate-100">{p.displayName}</span>
                 <span className="block text-[11px] text-slate-400">{p.composition}</span>
@@ -123,7 +123,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
         <button
           type="button"
           onClick={() => setNotSure(false)}
-          className="rounded-lg border border-amber-500/40 px-2.5 py-1 font-medium hover:bg-amber-500/20"
+          className="rounded-xl border border-amber-500/40 px-2.5 py-1 font-medium hover:bg-amber-500/20"
         >
           Back to the list
         </button>
@@ -134,17 +134,17 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
   return (
     <section
       aria-label="Identify medicine"
-      className="rounded-2xl border border-slate-800 bg-slate-900/95 p-4 space-y-3"
+      className="card space-y-3"
     >
       <div>
-        <h2 className="text-sm font-semibold text-slate-100">Which medicine is this?</h2>
+        <h2 className="card-title">Which medicine is this?</h2>
         <p className="text-xs text-slate-400">
           The label could not be read. Pick it from your cabinet or search by the name on the strip.
         </p>
       </div>
 
       {pending ? (
-        <div className="rounded-xl border border-violet-500/40 bg-violet-500/10 p-3 text-xs space-y-2" role="alertdialog" aria-label="Confirm medicine">
+        <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-3 text-xs space-y-2" role="alertdialog" aria-label="Confirm medicine">
           <p className="text-slate-100">
             <strong>{pending.displayName}</strong>: {pending.composition}. <strong>Is this right?</strong>
           </p>
@@ -154,7 +154,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
               type="button"
               disabled={busy}
               onClick={() => onConfirm(pending)}
-              className="inline-flex items-center gap-1 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-60 px-3 py-1.5 font-semibold text-white"
+              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-500 to-sky-400 disabled:opacity-60 px-3 py-1.5 font-semibold text-white"
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
               Yes, check this dose
@@ -162,7 +162,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
             <button
               type="button"
               onClick={() => setPending(null)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800"
+              className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 py-1.5 text-slate-200 hover:bg-white/10"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
               No
@@ -222,7 +222,7 @@ function CandidateButton({
     <button
       type="button"
       onClick={() => onPick({ ...candidate })}
-      className="w-full rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-left text-xs hover:border-violet-500/50"
+      className="w-full rounded-xl border border-white/10 bg-black/20 px-2.5 py-1.5 text-left text-xs hover:border-violet-500/50"
     >
       <span className="font-semibold text-slate-100">{candidate.displayName}</span>
       <span className="block text-[11px] text-slate-400">{candidate.composition}</span>

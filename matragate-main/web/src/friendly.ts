@@ -21,6 +21,12 @@ const ERROR_TEXT: Record<string, string> = {
   UNVERIFIABLE_LABEL: "The label could not be read clearly. Photograph the side that lists what each ml or tablet contains.",
   UNIT_MISMATCH: "That unit doesn't fit this medicine. Use ml for syrups and drops, tablets for tablets.",
   TOO_EARLY: "That is earlier than the medicine allows. Pick a later time.",
+  MEDICINE_REQUIRED: "Choose a saved medicine for the reminder.",
+  PROFILE_NOT_SET: "Add your child's age and weight first.",
+  REMINDER_NOT_SAFE: "That dose wouldn't be safe at that time.",
+  REMINDER_CLASH: "That is too close to another reminder.",
+  NOT_SAFE_NOW: "Something changed since this reminder was set. Don't give it now.",
+  MEDICINE_REMOVED: "This medicine was removed from your medicines at home. Check the dose with a photo instead.",
   ALREADY_RESOLVED: "That reminder was already marked by someone else.",
   INVITE_INVALID: "That invite code doesn't work. It may have been used or expired. Ask for a new one.",
   NOT_A_FAMILY_MEMBER: "You are not part of this family yet. Ask your partner for an invite.",
@@ -157,6 +163,25 @@ const REASONS: Record<string, { en: string; hi: string }> = {
     hi: "इस एलर्जी की दवा की पिछली खुराक को अभी बहुत कम समय हुआ है।",
   },
 };
+
+/** Plain sentences for a list of reason codes (no duplicates). */
+export function reasonSentences(codes: readonly string[], lang: LanguageCode = "en"): string[] {
+  const out: string[] = [];
+  for (const code of codes) {
+    const text = REASONS[code]?.[lang];
+    if (text && !out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+/** Reasons that only mean "not yet": a later time can pass. */
+export const TIMING_REASONS = new Set([
+  "MIN_INTERVAL_VIOLATED",
+  "ANTIHISTAMINE_MIN_INTERVAL",
+  "CUMULATIVE_24H_LIMIT",
+  "ANTIHISTAMINE_24H_LIMIT",
+  "DUPLICATE_CAREGIVER_WINDOW",
+]);
 
 /** One short sentence per reason, in the parent's language. */
 export function verdictReasons(evaluation: EvaluateResponse, childName?: string): string[] {

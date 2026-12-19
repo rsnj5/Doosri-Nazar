@@ -9,6 +9,7 @@ import {
   getCabinet,
   getChildLedger,
   getHealth,
+  listChildren,
   removeCabinetItem,
   resolveReminder,
   scanToCabinet,
@@ -22,8 +23,11 @@ import { DisclaimerBar } from "./components/DisclaimerBar";
 import { MedicineCabinetStrip } from "./components/MedicineCabinetStrip";
 import { IdentifyPicker, type PickedProduct } from "./components/IdentifyPicker";
 import { ReminderPanel } from "./components/ReminderPanel";
+import { ReminderComposer, clockTime, type ReminderProblem } from "./components/ReminderComposer";
 import { ScanCheckForm } from "./components/ScanCheckForm";
-import { friendlyError } from "./friendly";
+import { TIMING_REASONS, friendlyError, reasonSentences } from "./friendly";
+import { alertPermission, isNativeApp, syncReminderAlerts, type AlertState } from "./native";
+import { ApiCommitError } from "./api";
 import { VerdictCard } from "./components/VerdictCard";
 import type {
   CabinetItem,
@@ -31,6 +35,7 @@ import type {
   CabinetStockEdit,
   CaregiverId,
   ChildProfileInput,
+  ChildSummary,
   EvaluateRequest,
   EvaluateResponse,
   HealthResponse,
@@ -38,13 +43,14 @@ import type {
   LedgerResponse,
   ProposedUnit,
   Reminder,
-  ReminderInput,
 } from "./types";
 
 const POLL_INTERVAL_MS = 5000;
 const DEFAULT_CHILD_ID = "child-1";
 const CAREGIVER_KEY = "matragate.caregiver";
 const LANGUAGE_KEY = "matragate.language";
+const CHILD_KEY = "matragate.child.";
+const ALERT_SYNC_MS = 60_000;
 
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -99,9 +105,7 @@ export function App() {
   if (AUTH_ENABLED) {
     return (
       <AuthGate>
-        {(familyId, onSignOut) => (
-          <FamilyApp familyId={familyId} childId={DEFAULT_CHILD_ID} onSignOut={onSignOut} />
-        )}
+        {(familyId, onSignOut) => <FamilyApp familyId={familyId} initialChildId={DEFAULT_CHILD_ID} onSignOut={onSignOut} />}
       </AuthGate>
     );
   }
@@ -110,19 +114,55 @@ export function App() {
 
 function OfflineApp() {
   const [{ familyId, childId }] = useState(resolveFamilyAndChild);
-  return <FamilyApp familyId={familyId} childId={childId} />;
+  return <FamilyApp familyId={familyId} initialChildId={childId} />;
+}
+
+/** Turns a reminder error into what the parent sees (and, for timing, the first time that works). */
+function reminderProblem(err: unknown, language: LanguageCode): ReminderProblem {
+  const details = err instanceof ApiCommitError ? err.details : {};
+  const codes = Array.isArray(details.reasonCodes) ? (details.reasonCodes as string[]) : [];
+  const earliestAt = typeof details.earliestAt === "string" ? details.earliestAt : undefined;
+  const clash = details.clashWith as { displayName?: string; dueAt?: string } | undefined;
+  let message: string;
+  if (err instanceof ApiCommitError && err.code === "REMINDER_CLASH" && clash?.dueAt) {
+    message = `That is too close to the ${clash.displayName ?? "other"} reminder at ${clockTime(Date.parse(clash.dueAt))}. Pick a different time.`;
+  } else if (err instanceof ApiCommitError && err.code === "TOO_EARLY") {
+    message = "That is too soon after the last dose.";
+  } else {
+    const reasons = reasonSentences(codes, language);
+    message = [friendlyError(err, "Couldn't set the reminder. Try again."), ...reasons].join(" ");
+  }
+  return { message, earliestAt };
+}
+
+function earliestFromLedger(ledger: LedgerResponse | null, ingredientNames: string[]): number | null {
+  let earliest = 0;
+  for (const name of ingredientNames) {
+    const next = ledger?.nextEligibleAt?.[name];
+    if (next) earliest = Math.max(earliest, Date.parse(next));
+  }
+  return earliest > 0 ? earliest : null;
 }
 
 function FamilyApp({
   familyId: FAMILY_ID,
-  childId: CHILD_ID,
+  initialChildId,
   onSignOut,
 }: {
   familyId: string;
-  childId: string;
+  initialChildId: string;
   onSignOut?: () => void;
 }) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [kids, setKids] = useState<ChildSummary[]>([]);
+  const [childId, setChildIdState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(CHILD_KEY + FAMILY_ID) || initialChildId;
+    } catch {
+      return initialChildId;
+    }
+  });
+  const CHILD_ID = childId;
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [cabinet, setCabinet] = useState<CabinetResponse | null>(null);
 
@@ -147,27 +187,52 @@ function FamilyApp({
   const [committedDoseId, setCommittedDoseId] = useState<string | null>(null);
   const [commitError, setCommitError] = useState<string | null>(null);
   const [addedToCabinet, setAddedToCabinet] = useState(false);
-  const [activeReminder, setActiveReminder] = useState<Reminder | null>(null);
-  const [reminderMessage, setReminderMessage] = useState<string | null>(null);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerDismissed, setOfferDismissed] = useState(false);
+  const [offerDone, setOfferDone] = useState<string | null>(null);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
+  const [alertState, setAlertState] = useState<AlertState>("unsupported");
   const lastEvalInput = useRef<{ cabinetProductId?: string; confirmedProductId?: string } | null>(null);
+
+  const selectChild = (id: string) => {
+    if (id === CHILD_ID) return;
+    setChildIdState(id);
+    setLedger(null);
+    setEvaluation(null);
+    setCommittedDoseId(null);
+    setCommitError(null);
+    setImageBase64(null);
+    setImagePreview(null);
+    lastEvalInput.current = null;
+    try {
+      localStorage.setItem(CHILD_KEY + FAMILY_ID, id);
+    } catch {
+      /* private mode */
+    }
+  };
 
   const refreshState = useCallback(async () => {
     try {
-      const [h, l, c] = await Promise.all([
+      const [h, k, l, c] = await Promise.all([
         getHealth(),
+        listChildren(FAMILY_ID),
         getChildLedger(FAMILY_ID, CHILD_ID),
         getCabinet(FAMILY_ID),
       ]);
+      const saved = k.filter((x) => x.profileSet);
       setHealth(h);
+      setKids(saved);
       setLedger(l);
       setCabinet(c);
       setLoadError(false);
+      // The remembered child may have been removed; fall back to the first one.
+      if (saved.length > 0 && !saved.some((x) => x.childId === CHILD_ID)) selectChild(saved[0].childId);
     } catch {
       // Keep the last good state; the next poll retries.
       setLoadError(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [FAMILY_ID, CHILD_ID]);
 
   // The other parent's phone stays current: poll every few seconds while visible,
@@ -190,6 +255,33 @@ function FamilyApp({
     };
   }, [refreshState]);
 
+  // Android app: every pending reminder, for every child, rings on this phone at its time.
+  const syncAlerts = useCallback(async () => {
+    if (!isNativeApp()) return;
+    try {
+      const ids = kids.length ? kids.map((k) => k.childId) : [CHILD_ID];
+      const ledgers = await Promise.all(ids.map((id) => getChildLedger(FAMILY_ID, id)));
+      const alerts = ledgers.flatMap((l) =>
+        (l.reminders ?? [])
+          .filter((r) => r.status === "pending")
+          .map((r) => ({
+            reminderId: r.reminderId,
+            dueMs: r.dueEpochSec * 1000,
+            title: `Time for ${l.child.name ? `${l.child.name}'s` : "the"} medicine`,
+            body: `${r.displayName} · ${r.proposedAmount} ${r.proposedUnit === "tablet" ? "tablet" : "ml"}. Due now — open MatraGate, it checks nothing changed before you give it.`,
+          }))
+      );
+      setAlertState(await syncReminderAlerts(alerts));
+    } catch {
+      /* try again on the next sync */
+    }
+  }, [FAMILY_ID, CHILD_ID, kids]);
+  useEffect(() => {
+    void syncAlerts();
+    const t = setInterval(() => void syncAlerts(), ALERT_SYNC_MS);
+    return () => clearInterval(t);
+  }, [syncAlerts]);
+
   const handleShare = async () => {
     const url = new URL(window.location.href);
     url.search = "";
@@ -211,7 +303,7 @@ function FamilyApp({
     const link = url.toString();
     try {
       if (typeof navigator.share === "function") {
-        await navigator.share({ title: "MatraGate", text: "Join me on MatraGate to share our child's medicine log", url: link });
+        await navigator.share({ title: "MatraGate", text: "Join me on MatraGate to share our children's medicine log", url: link });
         setShareMessage(note);
         return;
       }
@@ -237,6 +329,9 @@ function FamilyApp({
       setCommittedDoseId(null);
       setCommitError(null);
       setAddedToCabinet(false);
+      setOfferOpen(false);
+      setOfferDismissed(false);
+      setOfferDone(null);
 
       const amt = overrides?.amount ?? (parseFloat(proposedAmount) || 5);
       const unit = overrides?.unit ?? proposedUnit;
@@ -279,10 +374,12 @@ function FamilyApp({
     [FAMILY_ID, CHILD_ID, caregiverId, imageBase64, language, proposedAmount, proposedUnit]
   );
 
-  const handleUpdateProfile = async (input: ChildProfileInput) => {
-    await upsertChildProfile(FAMILY_ID, CHILD_ID, input);
-    const updatedLedger = await getChildLedger(FAMILY_ID, CHILD_ID);
-    setLedger(updatedLedger);
+  const handleSaveChild = async (id: string | null, input: ChildProfileInput) => {
+    const target = id ?? (kids.length === 0 && ledger?.child.profileSet === false ? CHILD_ID : `child-${randomId().slice(0, 8)}`);
+    await upsertChildProfile(FAMILY_ID, target, input);
+    setKids((await listChildren(FAMILY_ID)).filter((x) => x.profileSet));
+    if (target !== CHILD_ID) selectChild(target);
+    else setLedger(await getChildLedger(FAMILY_ID, CHILD_ID));
   };
 
   const handleAddFromCatalog = async (catalogProductId: string) => {
@@ -324,44 +421,91 @@ function FamilyApp({
     setCabinet(updated);
   };
 
-  const handleCreateReminder = async (input: ReminderInput): Promise<string | null> => {
+  /** Sets a checked reminder; null when it was saved, otherwise what was wrong. */
+  const createCheckedReminder = async (
+    cabinetProductId: string,
+    amount: number,
+    unit: ProposedUnit,
+    dueIso: string
+  ): Promise<ReminderProblem | null> => {
     try {
-      const r = await createReminder(FAMILY_ID, CHILD_ID, input);
-      setReminderMessage(`Reminder set for ${new Date(r.dueAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.`);
+      await createReminder(FAMILY_ID, CHILD_ID, {
+        cabinetProductId,
+        proposedAmount: amount,
+        proposedUnit: unit,
+        dueAt: dueIso,
+        createdBy: caregiverId,
+      });
+      if (isNativeApp()) setAlertState(await alertPermission(true));
+      else if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
       setLedger(await getChildLedger(FAMILY_ID, CHILD_ID));
+      void syncAlerts();
       return null;
     } catch (err) {
-      let msg = friendlyError(err, "Couldn't set the reminder. Try again.");
-      const earliest = (err as { details?: Record<string, unknown> })?.details?.earliestAt;
-      if (typeof earliest === "string") {
-        msg += ` The earliest is ${new Date(earliest).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.`;
-      }
-      setReminderMessage(msg);
-      return msg;
+      return reminderProblem(err, language);
     }
   };
 
-  const handleReminderGiven = (reminder: Reminder) => {
-    setActiveReminder(reminder);
-    setReminderMessage(`Checking ${reminder.displayName} before you give it...`);
-    setProposedAmount(String(reminder.proposedAmount));
-    setProposedUnit(reminder.proposedUnit);
-    void runEvaluation({
-      cabinetProductId: reminder.cabinetProductId,
-      amount: reminder.proposedAmount,
-      unit: reminder.proposedUnit,
-    });
+  /** A reminder needs a saved medicine: save the checked one first if it isn't saved yet. */
+  const reminderFromVerdict = async (amount: number, dueIso: string): Promise<ReminderProblem | null> => {
+    const source = evaluation?.reminderSource;
+    if (!evaluation || !source) return { message: "Save this medicine first, then set a reminder." };
+    let productId: string;
+    try {
+      if ("cabinetProductId" in source) {
+        productId = source.cabinetProductId;
+      } else if ("cabinetToken" in source) {
+        productId = evaluation.cabinetOffer?.candidate.productId ?? "";
+        if (!addedToCabinet) {
+          setCabinet(await addCabinetItem(FAMILY_ID, { cabinetToken: source.cabinetToken, addedBy: caregiverId }));
+          setAddedToCabinet(true);
+        }
+      } else {
+        productId = source.catalogProductId;
+        if (!cabinet?.items.some((i) => i.productId === productId)) {
+          setCabinet(await addCabinetItem(FAMILY_ID, { catalogProductId: productId, addedBy: caregiverId }));
+        }
+      }
+    } catch (err) {
+      return { message: friendlyError(err, "Couldn't save this medicine. Try again.") };
+    }
+    const problem = await createCheckedReminder(productId, amount, evaluation.extraction.formulation === "tablet" ? "tablet" : "ml", dueIso);
+    if (!problem) setOfferDone(`Reminder set for ${clockTime(Date.parse(dueIso))}. We'll check nothing changed when you tap Given.`);
+    return problem;
   };
 
-  const handleReminderSkip = async (reminder: Reminder) => {
+  const handleReminderGiven = async (reminder: Reminder): Promise<ReminderProblem | null> => {
+    try {
+      await resolveReminder(FAMILY_ID, CHILD_ID, reminder.reminderId, { status: "given", caregiverId });
+      await refreshState();
+      void syncAlerts();
+      return null;
+    } catch (err) {
+      await refreshState();
+      const details = err instanceof ApiCommitError ? err.details : {};
+      const codes = Array.isArray(details.reasonCodes) ? (details.reasonCodes as string[]) : [];
+      return {
+        message: [friendlyError(err, "Couldn't log this dose. Try again."), ...reasonSentences(codes, language)].join(" "),
+        earliestAt: typeof details.earliestAt === "string" ? details.earliestAt : undefined,
+      };
+    }
+  };
+
+  const handleReminderSkip = async (reminder: Reminder): Promise<string | null> => {
     try {
       await resolveReminder(FAMILY_ID, CHILD_ID, reminder.reminderId, { status: "skipped", caregiverId });
-      setReminderMessage(`Marked "${reminder.displayName}" as not given.`);
+      await refreshState();
+      void syncAlerts();
+      return null;
     } catch (err) {
-      setReminderMessage(friendlyError(err, "Couldn't update the reminder. Try again."));
+      await refreshState();
+      return friendlyError(err, "Couldn't update the reminder. Try again.");
     }
-    if (activeReminder?.reminderId === reminder.reminderId) setActiveReminder(null);
-    setLedger(await getChildLedger(FAMILY_ID, CHILD_ID));
+  };
+
+  const earliestForProduct = (cabinetProductId?: string): number | null => {
+    const item = cabinet?.items.find((i) => i.productId === cabinetProductId);
+    return earliestFromLedger(ledger, item ? item.ingredients.map((i) => i.name) : []);
   };
 
   const handlePickIdentified = (picked: PickedProduct) => {
@@ -424,19 +568,6 @@ function FamilyApp({
         idempotencyKey: makeIdempotencyKey("single-commit"),
       });
       setCommittedDoseId(committed.doseId);
-      if (activeReminder) {
-        try {
-          await resolveReminder(FAMILY_ID, CHILD_ID, activeReminder.reminderId, {
-            status: "given",
-            caregiverId,
-            doseId: committed.doseId,
-          });
-          setReminderMessage(`"${activeReminder.displayName}" marked as given and logged.`);
-        } catch (err) {
-          setReminderMessage(friendlyError(err, "The dose was logged, but the reminder wasn't updated."));
-        }
-        setActiveReminder(null);
-      }
       await refreshState();
     } catch (err) {
       setCommitError(friendlyError(err, "The dose was not logged. Check it again before giving it."));
@@ -449,9 +580,30 @@ function FamilyApp({
 
   const profileReady = ledger?.child?.profileSet !== false;
   const canSubmit = Boolean(imageBase64) || Boolean(lastEvalInput.current);
+  const childName = ledger?.child?.name ?? "";
+
+  // When to offer a reminder under the verdict (never covering it):
+  //  - right after "I gave this dose": for the next dose;
+  //  - when it's only "not yet" (too soon, or the 24 h total): for when it will be OK;
+  //  - when it's OK but not given yet: on request ("Giving it later?").
+  const onlyTiming =
+    evaluation?.verdict === "DENY" &&
+    evaluation.reasonCodes.length > 0 &&
+    evaluation.reasonCodes.every((c) => TIMING_REASONS.has(c));
+  const canRemind = Boolean(evaluation?.reminderSource) && !offerDismissed;
+  const autoOffer = canRemind && (Boolean(committedDoseId) || onlyTiming);
+  const showOffer = canRemind && (autoOffer || offerOpen) && !offerDone;
+  const offerEarliest = evaluation
+    ? earliestFromLedger(ledger, evaluation.extraction.ingredients.map((i) => i.name))
+    : null;
+  const offerTitle = committedDoseId
+    ? `Set a reminder for ${childName ? `${childName}'s` : "the"} next dose?`
+    : onlyTiming
+      ? "Remind me when it's OK to give"
+      : "Remind me to give it later";
 
   return (
-    <div className="min-h-screen bg-[#0B1120] text-slate-100 pb-[calc(3rem+env(safe-area-inset-bottom))]">
+    <div className="min-h-screen text-slate-100 pb-[calc(3rem+env(safe-area-inset-bottom))]">
       <DisclaimerBar
         language={language}
         onLanguageChange={handleLanguageChange}
@@ -463,17 +615,23 @@ function FamilyApp({
 
       <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
         {loadError && (
-          <p role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          <p role="status" className="notice border-amber-400/40 bg-amber-500/10 text-amber-100">
             Can't reach the server. Check your internet connection; we'll keep trying.
           </p>
         )}
         {shareMessage && (
-          <p role="status" className="break-words rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-300">
+          <p role="status" className="notice break-words border-white/10 bg-white/5 text-slate-200">
             {shareMessage}
           </p>
         )}
 
-        <ChildLedgerBar ledger={ledger} onUpdateProfile={handleUpdateProfile} />
+        <ChildLedgerBar
+          kids={kids}
+          selectedChildId={CHILD_ID}
+          ledger={ledger}
+          onSelect={selectChild}
+          onSaveChild={handleSaveChild}
+        />
 
         {profileReady && ledger && (
           <>
@@ -502,7 +660,7 @@ function FamilyApp({
             </div>
 
             {commitError && !evaluation && (
-              <p role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+              <p role="alert" className="notice border-rose-400/40 bg-rose-500/10 text-rose-100">
                 {commitError}
               </p>
             )}
@@ -516,8 +674,31 @@ function FamilyApp({
                 onConfirmAndLog={handleConfirmAndLog}
                 onAddToCabinet={handleAddOfferToCabinet}
                 addedToCabinet={addedToCabinet}
-                childName={ledger.child.name}
-              />
+                childName={childName}
+              >
+                {showOffer && (
+                  <ReminderComposer
+                    key={`${evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}-${committedDoseId ?? ""}`}
+                    title={offerTitle}
+                    medicineName={evaluation.extraction.brandName}
+                    unit={evaluation.extraction.formulation === "tablet" ? "tablet" : "ml"}
+                    defaultAmount={parseFloat(proposedAmount) || 1}
+                    earliestMs={offerEarliest}
+                    onSubmit={reminderFromVerdict}
+                    onDismiss={() => setOfferDismissed(true)}
+                  />
+                )}
+                {canRemind && !showOffer && !offerDone && evaluation.verdict === "ALLOW" && !committedDoseId && (
+                  <button type="button" className="text-xs font-medium text-indigo-200 underline-offset-4 hover:underline" onClick={() => setOfferOpen(true)}>
+                    Giving it later? Set a reminder instead
+                  </button>
+                )}
+                {offerDone && (
+                  <p role="status" className="animate-pop notice border-indigo-300/30 bg-indigo-500/10 text-indigo-100">
+                    {offerDone}
+                  </p>
+                )}
+              </VerdictCard>
             )}
 
             {evaluation && evaluation.extraction.identificationSource === "unidentified" && (
@@ -529,6 +710,20 @@ function FamilyApp({
               />
             )}
 
+            <ReminderPanel
+              ledger={ledger}
+              childName={childName}
+              onGiven={handleReminderGiven}
+              onSkip={handleReminderSkip}
+              onCreateNext={(r, amount, dueIso) =>
+                createCheckedReminder(r.cabinetProductId ?? "", amount, r.proposedUnit, dueIso)
+              }
+              earliestFor={earliestForProduct}
+              pushFamilyId={AUTH_ENABLED && !isNativeApp() ? FAMILY_ID : undefined}
+              alertState={alertState}
+              onEnableAlerts={() => void alertPermission(true).then(setAlertState).then(() => syncAlerts())}
+            />
+
             <MedicineCabinetStrip
               cabinet={cabinet}
               onRemoveBottle={handleRemoveBottle}
@@ -536,17 +731,6 @@ function FamilyApp({
               onAddFromCatalog={handleAddFromCatalog}
               onScanToCabinet={handleScanToCabinet}
               onUpdateItem={handleUpdateCabinetItem}
-            />
-
-            <ReminderPanel
-              ledger={ledger}
-              cabinetItems={cabinet?.items ?? []}
-              caregiverId={caregiverId}
-              onCreate={handleCreateReminder}
-              onGiven={handleReminderGiven}
-              onSkip={handleReminderSkip}
-              message={reminderMessage}
-              pushFamilyId={AUTH_ENABLED ? FAMILY_ID : undefined}
             />
           </>
         )}

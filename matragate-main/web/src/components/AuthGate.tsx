@@ -50,10 +50,8 @@ function GoogleIcon() {
   );
 }
 
-const inputClass =
-  "w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none";
-const buttonClass =
-  "w-full rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 px-3 py-2 text-sm font-semibold text-white";
+const inputClass = "field";
+const buttonClass = "btn-accent w-full";
 
 /**
  * Live-AWS only: sign in, then make sure the parent belongs to a family (create one, or join
@@ -146,16 +144,21 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
   if (signedIn && familyId) return <>{children(familyId, handleSignOut)}</>;
 
   const card = (body: ReactNode) => (
-    <div className="min-h-screen bg-[#0B1120] text-slate-100 flex items-center justify-center px-4">
-      <section className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/95 p-5 space-y-3 shadow-xl">
-        <h1 className="text-lg font-bold">MatraGate</h1>
+    <div className="min-h-screen text-slate-100 flex items-center justify-center px-4">
+      <section className="card animate-rise w-full max-w-sm p-6 space-y-3">
+        <div className="flex items-center gap-3 pb-1">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-indigo-500 text-sm font-black text-white shadow-lg">
+            MG
+          </div>
+          <h1 className="text-xl font-bold tracking-tight">MatraGate</h1>
+        </div>
         <p className="text-xs text-slate-400">
           Double-check your child's medicine doses with your partner. Not medical advice — when unsure, ask a doctor
           or pharmacist.
         </p>
         {body}
         {message && (
-          <p role="status" className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200">
+          <p role="status" className="rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-xs text-slate-200">
             {message}
           </p>
         )}
@@ -263,7 +266,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
       }}
     >
       {inviteCode && (
-        <p className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+        <p className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
           Your partner invited you. Sign in or create an account to join.
         </p>
       )}
@@ -273,15 +276,15 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
             type="button"
             disabled={busy}
             onClick={() => void run(startGoogleSignIn)}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-60 px-3 py-2 text-sm font-semibold text-slate-900"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-60 px-3 py-2 text-sm font-semibold text-slate-900"
           >
             <GoogleIcon />
             Continue with Google
           </button>
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
-            <span className="h-px flex-1 bg-slate-800" />
+            <span className="h-px flex-1 bg-white/10" />
             or use email
-            <span className="h-px flex-1 bg-slate-800" />
+            <span className="h-px flex-1 bg-white/10" />
           </div>
         </>
       )}

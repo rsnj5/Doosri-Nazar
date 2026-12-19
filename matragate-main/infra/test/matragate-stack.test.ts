@@ -101,7 +101,7 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
     });
   });
 
-  test('wires all 19 OpenAPI route bindings on HTTP API Gateway', () => {
+  test('wires all 20 OpenAPI route bindings on HTTP API Gateway', () => {
     const expectedRoutes = [
       'GET /v1/health',
       'GET /v1/me',
@@ -110,6 +110,7 @@ describe('MatraGateStack (REQ-12, REQ-13)', () => {
       'POST /v1/invites/{code}/accept',
       'POST /v1/families/{familyId}/push-subscriptions',
       'DELETE /v1/families/{familyId}/push-subscriptions/{subscriptionId}',
+      'GET /v1/families/{familyId}/children',
       'PUT /v1/families/{familyId}/children/{childId}',
       'GET /v1/families/{familyId}/children/{childId}/ledger',
       'GET /v1/families/{familyId}/cabinet',

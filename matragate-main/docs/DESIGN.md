@@ -131,7 +131,7 @@ sequenceDiagram
 ### 5.1 Frontend PWA (`web/`)
 - **Stack:** Vite + React + TypeScript + Tailwind CSS, deployed to S3 behind CloudFront.
 - **Core Screens (keep to 1 main flow, zero bloat):**
-  1. **Child Bar:** Select/edit child profile (e.g., *Aarav — 28 months, 13 kg*).
+  1. **Child Bar:** Switch between the family's children, add a child, or edit one (name, age, weight).
   2. **Capture / Demo Picker:** Live mobile camera capture + **4 one-click real-photo demo scenarios** (using genuine photos of Indian OTC bottles/strips we capture during testing, so judges can test even without holding a bottle).
   3. **Proposed Dose Input:** Amount (`mL` or `tablets`, including `0.5 tablet`) + unit selector.
   4. **Verdict Card:**

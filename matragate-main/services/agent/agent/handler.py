@@ -282,6 +282,118 @@ def _next_eligible_at(doses: list[dict[str, Any]], age_months: int | None = None
     return out
 
 
+def _ingredients_mg_for(item: dict[str, Any], amount: float) -> dict[str, float]:
+    """mg of each ingredient in `amount` ml or tablets of a saved medicine."""
+    out: dict[str, float] = {}
+    for ing in item.get("ingredients") or []:
+        per_unit = ing.get("mgPerTablet") if ing.get("mgPerTablet") is not None else ing.get("mgPerMl")
+        if per_unit is None:
+            per_unit = ing.get("mgPerUnit")
+        if per_unit is not None and float(per_unit) > 0:
+            out[str(ing["name"])] = round(float(per_unit) * float(amount), 4)
+    return out
+
+
+def _reminder_as_dose(reminder: dict[str, Any], cabinet_by_id: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """A pending reminder counted as a dose at its due time (planned, not yet given)."""
+    mg = reminder.get("ingredientsMg")
+    if not mg:
+        item = cabinet_by_id.get(str(reminder.get("cabinetProductId") or ""))
+        mg = _ingredients_mg_for(item, float(reminder["proposedAmount"])) if item else None
+    if not mg:
+        return None
+    return {
+        "doseId": f"planned-{reminder['reminderId']}",
+        "timestampEpochSec": int(reminder["dueEpochSec"]),
+        "ingredientsMg": dict(mg),
+    }
+
+
+def _check_saved_medicine_dose(
+    *,
+    item: dict[str, Any],
+    amount: float,
+    unit: str,
+    at_epoch: int,
+    prior_doses: list[dict[str, Any]],
+    child: dict[str, Any],
+    family_id: str,
+    child_id: str,
+    caregiver_id: str,
+    kill_active: bool,
+    duplicate_window: bool = False,
+) -> dict[str, Any]:
+    """The same dose check as /v1/evaluate, for a saved medicine at a chosen time."""
+    corroborated = _corroborated_from_known_composition(
+        display_name=str(item["displayName"]),
+        product_id=str(item["productId"]),
+        formulation=str(item["formulation"]),
+        ingredients=list(item.get("ingredients") or []),
+        contains_cpm_pe_fdc=bool(item.get("containsCpmPeFdc")),
+        adult_formulation=bool(item.get("adultFormulation")),
+        splittable=bool(item.get("splittable")),
+    )
+    extraction_ingredients: list[dict[str, Any]] = []
+    for ing in corroborated["ingredients"]:
+        entry: dict[str, Any] = {
+            "name": ing["name"],
+            "proposedDoseMg": round(float(ing.get("mgPerUnit") or 0.0) * float(amount), 4),
+        }
+        if ing.get("mgPerUnit"):
+            entry["mgPerUnit"] = float(ing["mgPerUnit"])
+        extraction_ingredients.append(entry)
+    pk_out = deps.run_pk_engine(
+        child_weight_kg=float(child["weightKg"]),
+        child_age_months=int(child["ageMonths"]),
+        proposed_ingredients=extraction_ingredients,
+        proposed_unit=unit,
+        proposed_amount=float(amount),
+        prior_doses=[d for d in prior_doses if int(d["timestampEpochSec"]) <= at_epoch],
+        label_verified=bool(corroborated["labelVerified"]),
+        ocr_confidence_pct=int(corroborated["confidencePct"]),
+        kill_switch_active=kill_active,
+        contains_cpm_pe_fdc=bool(corroborated["containsCpmPeFdc"]),
+        is_non_splittable=must_not_split(corroborated["brandName"], corroborated["formulation"]),
+        duplicate_window_active=duplicate_window,
+        now_epoch_sec=at_epoch,
+    )
+    cedar_res = deps.run_cedar_evaluation(
+        pk_out["cedarContext"],
+        family_id=family_id,
+        child_id=child_id,
+        caregiver_id=caregiver_id,
+        child_age_months=int(child["ageMonths"]),
+        child_weight_kg=float(child["weightKg"]),
+    )
+    ingredients_mg = {
+        i["name"]: float(i["proposedDoseMg"]) for i in extraction_ingredients if float(i["proposedDoseMg"]) > 0
+    }
+    return {
+        "verdict": cedar_res["verdict"],
+        "reasonCodes": list(cedar_res["reasonCodes"]),
+        "doseSummary": {
+            "productId": str(item["productId"]),
+            "displayName": str(item["displayName"]),
+            "proposedAmount": float(amount),
+            "proposedUnit": unit,
+            "ingredientsMg": ingredients_mg,
+            "cabinetProductId": str(item["productId"]),
+        },
+    }
+
+
+def _earliest_for(item: dict[str, Any], doses: list[dict[str, Any]], age_months: int | None) -> int:
+    eligible = _next_eligible_at(doses, age_months)
+    names = {str(i.get("name")) for i in item.get("ingredients") or []}
+    return max((_parse_iso_epoch(eligible[n]) or 0 for n in names if eligible.get(n)), default=0)
+
+
+def _handle_list_children(ledger_client: Any, family_id: str) -> dict[str, Any]:
+    lister = getattr(ledger_client, "list_children", None)
+    children = deps._to_plain(lister(family_id)) if callable(lister) else []
+    return _json_response(200, {"children": children})
+
+
 def _find_cabinet_item(ledger_client: Any, family_id: str, product_id: str) -> dict[str, Any] | None:
     cabinet = deps.ledger_get_cabinet(ledger_client, family_id)
     for item in cabinet.get("items", []):
@@ -698,6 +810,7 @@ def _handle_create_reminder(
     *,
     now_epoch_sec: int | None = None,
     scheduler_client: Any = None,
+    ssm_client: Any = None,
 ) -> dict[str, Any]:
     now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
     created_by = str(body.get("createdBy") or "").strip()
@@ -717,6 +830,9 @@ def _handle_create_reminder(
 
     display_name = str(body.get("displayName") or "").strip()
     cabinet_pid = body.get("cabinetProductId")
+    if not cabinet_pid:
+        # Every reminder is a checked dose, so it must name a saved medicine.
+        return _error_response(400, "MEDICINE_REQUIRED", "Choose a saved medicine for the reminder")
     if cabinet_pid:
         item = _find_cabinet_item(ledger_client, family_id, str(cabinet_pid))
         if item is None:
@@ -725,24 +841,70 @@ def _handle_create_reminder(
         mismatch = _unit_mismatch(str(item["formulation"]), str(unit))
         if mismatch:
             return _error_response(400, "UNIT_MISMATCH", f"Unit does not fit this medicine: {mismatch}")
-        # A reminder may never be set earlier than the minimum gap allows.
+        # The reminder is the safety check: the planned dose is checked now, at its due time,
+        # against the doses already given and every other pending reminder for this child.
         ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now)
-        eligible = _next_eligible_at(
-            ledger.get("_dosesWithEpoch") or ledger.get("doses") or [], _child_age_months(ledger)
+        child = ledger["child"]
+        if child.get("profileSet") is False:
+            return _error_response(400, "PROFILE_NOT_SET", "Add the child's age and weight first")
+        cabinet_by_id = {
+            str(i.get("productId")): i for i in deps.ledger_get_cabinet(ledger_client, family_id).get("items", [])
+        }
+        logged = list(ledger.get("_dosesWithEpoch") or ledger.get("doses") or [])
+        for d in logged:
+            if d.get("timestampEpochSec") is None:
+                d["timestampEpochSec"] = _parse_iso_epoch(d.get("timestamp")) or 0
+        # Overdue reminders nobody marked are left out: they were either given (and logged) or not.
+        pending = [
+            r for r in ledger.get("reminders") or [] if r.get("status") == "pending" and int(r["dueEpochSec"]) >= now
+        ]
+        planned = {r["reminderId"]: _reminder_as_dose(r, cabinet_by_id) for r in pending}
+        before = logged + [d for r in pending if int(r["dueEpochSec"]) <= due and (d := planned[r["reminderId"]])]
+        new_mg = _ingredients_mg_for(item, float(amount))
+        kill_active = _is_kill_switch_active(ssm_client=ssm_client)
+        check = _check_saved_medicine_dose(
+            item=item, amount=float(amount), unit=str(unit), at_epoch=due, prior_doses=before,
+            child=child, family_id=family_id, child_id=child_id, caregiver_id=created_by,
+            kill_active=kill_active,
         )
-        names = {str(i.get("name")) for i in item.get("ingredients") or []}
-        earliest = max(
-            (_parse_iso_epoch(eligible[n]) or 0 for n in names if eligible.get(n)), default=0
-        )
-        if due < earliest:
-            return _json_response(
-                400,
-                {
-                    "code": "TOO_EARLY",
-                    "message": "That is sooner than the minimum gap since the last dose.",
-                    "earliestAt": _iso(earliest),
-                },
+        if check["verdict"] != "ALLOW":
+            payload: dict[str, Any] = {
+                "code": "REMINDER_NOT_SAFE",
+                "message": "That dose would not be safe at that time.",
+                "reasonCodes": check["reasonCodes"],
+            }
+            earliest = _earliest_for(item, before, _child_age_months(ledger))
+            if earliest > due:
+                payload.update(code="TOO_EARLY", earliestAt=_iso(earliest),
+                               message="That is sooner than the minimum gap since the last dose.")
+            return _json_response(400, payload)
+        new_dose = {"doseId": "planned-new", "timestampEpochSec": due, "ingredientsMg": new_mg}
+        # A later reminder must still be safe once this one is added.
+        for later in sorted(pending, key=lambda r: int(r["dueEpochSec"])):
+            later_due = int(later["dueEpochSec"])
+            later_item = cabinet_by_id.get(str(later.get("cabinetProductId") or ""))
+            if later_due <= due or later_due - due >= 86400 or later_item is None:
+                continue
+            prior = logged + [new_dose] + [
+                d for r in pending
+                if r["reminderId"] != later["reminderId"] and int(r["dueEpochSec"]) <= later_due
+                and (d := planned[r["reminderId"]])
+            ]
+            later_check = _check_saved_medicine_dose(
+                item=later_item, amount=float(later["proposedAmount"]), unit=str(later["proposedUnit"]),
+                at_epoch=later_due, prior_doses=prior, child=child, family_id=family_id,
+                child_id=child_id, caregiver_id=created_by, kill_active=kill_active,
             )
+            if later_check["verdict"] != "ALLOW":
+                return _json_response(
+                    400,
+                    {
+                        "code": "REMINDER_CLASH",
+                        "message": "This would make a later reminder unsafe.",
+                        "reasonCodes": later_check["reasonCodes"],
+                        "clashWith": {"displayName": later["displayName"], "dueAt": later["dueAt"]},
+                    },
+                )
     if not (1 <= len(display_name) <= 120):
         return _error_response(400, "INVALID_REQUEST", "displayName or cabinetProductId is required")
 
@@ -758,11 +920,100 @@ def _handle_create_reminder(
             "createdBy": created_by,
             "cabinetProductId": str(cabinet_pid) if cabinet_pid else None,
             "note": body.get("note"),
+            "ingredientsMg": new_mg if cabinet_pid else None,
         },
         now_epoch_sec=now,
     )
     push_scheduled = schedule_reminder_push(family_id, child_id, reminder, client=scheduler_client)
     return _json_response(201, {**reminder, "pushScheduled": push_scheduled})
+
+
+def _log_reminder_dose(
+    ledger_client: Any,
+    family_id: str,
+    child_id: str,
+    reminder_id: str,
+    caregiver_id: str,
+    *,
+    now_epoch_sec: int | None,
+    ssm_client: Any,
+) -> dict[str, Any]:
+    """Log the dose a reminder planned. Returns {"doseId": ...} or {"error": response}."""
+    now = int(now_epoch_sec if now_epoch_sec is not None else time.time())
+    ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now)
+    reminder = next((r for r in ledger.get("reminders") or [] if r.get("reminderId") == reminder_id), None)
+    if reminder is None:
+        return {"error": _error_response(404, "NOT_FOUND", "Reminder not found")}
+    if reminder.get("status") != "pending":
+        return {
+            "error": _json_response(
+                409,
+                {
+                    "code": "ALREADY_RESOLVED",
+                    "message": "This reminder was already marked by another caregiver.",
+                    "status": reminder.get("status"),
+                },
+            )
+        }
+    item = _find_cabinet_item(ledger_client, family_id, str(reminder.get("cabinetProductId") or ""))
+    if item is None:
+        return {"error": _error_response(409, "MEDICINE_REMOVED", "This medicine is no longer saved")}
+    logged = list(ledger.get("_dosesWithEpoch") or ledger.get("doses") or [])
+    for d in logged:
+        if d.get("timestampEpochSec") is None:
+            d["timestampEpochSec"] = _parse_iso_epoch(d.get("timestamp")) or 0
+    check = _check_saved_medicine_dose(
+        item=item,
+        amount=float(reminder["proposedAmount"]),
+        unit=str(reminder["proposedUnit"]),
+        at_epoch=now,
+        prior_doses=logged,
+        child=ledger["child"],
+        family_id=family_id,
+        child_id=child_id,
+        caregiver_id=caregiver_id,
+        kill_active=_is_kill_switch_active(ssm_client=ssm_client),
+        duplicate_window=_compute_duplicate_window_active(ledger, now),
+    )
+    if check["verdict"] != "ALLOW":
+        payload: dict[str, Any] = {
+            "code": "NOT_SAFE_NOW",
+            "message": "Something changed since the reminder was set. Don't give this dose now.",
+            "reasonCodes": check["reasonCodes"],
+        }
+        earliest = _earliest_for(item, logged, _child_age_months(ledger))
+        if earliest > now:
+            payload["earliestAt"] = _iso(earliest)
+        return {"error": _json_response(409, payload)}
+    token = issue_eval_token(
+        family_id=family_id,
+        child_id=child_id,
+        expected_version=int(ledger["stateVersion"]),
+        verdict="ALLOW",
+        dose_summary=check["doseSummary"],
+        now_epoch_sec=now,
+    )
+    try:
+        committed = authorize_commit_via_cedar(
+            ledger_client=ledger_client,
+            kill_switch_fn=lambda: _is_kill_switch_active(ssm_client=ssm_client),
+            family_id=family_id,
+            child_id=child_id,
+            caregiver_id=caregiver_id,
+            eval_token=str(token),
+            expected_version=int(ledger["stateVersion"]),
+            # One reminder logs at most one dose, even if both parents tap "Given".
+            idempotency_key=f"reminder-{family_id}-{reminder_id}"[:128],
+            now_epoch_fn=(lambda: now) if now_epoch_sec is not None else None,
+        )
+    except CedarCommitDeniedError as exc:
+        return {"error": _error_response(403, exc.code, exc.message)}
+    except Exception as exc:
+        if isinstance(exc, deps.CaregiverRaceConflictError) or type(exc).__name__ == "CaregiverRaceConflictError":
+            code, msg, current_ver = deps.get_race_conflict_details(exc)
+            return {"error": _json_response(409, {"code": code, "message": msg, "currentVersion": current_ver})}
+        raise
+    return {"doseId": committed["doseId"]}
 
 
 def _handle_resolve_reminder(
@@ -774,6 +1025,7 @@ def _handle_resolve_reminder(
     *,
     now_epoch_sec: int | None = None,
     scheduler_client: Any = None,
+    ssm_client: Any = None,
 ) -> dict[str, Any]:
     status = body.get("status")
     caregiver_id = str(body.get("caregiverId") or "").strip()
@@ -782,10 +1034,20 @@ def _handle_resolve_reminder(
         return _error_response(400, "INVALID_REQUEST", "status must be 'given' or 'skipped'")
     if not caregiver_id:
         return _error_response(400, "INVALID_REQUEST", "Missing required field: caregiverId")
-    if status == "given":
-        # "Given" only counts when the dose went through the safety check and was logged.
+    if status == "given" and not dose_id:
+        # The dose was checked when the reminder was set. "Given" logs it, after a last look at
+        # the ledger in case something changed since (the other parent gave a dose, for example).
+        logged = _log_reminder_dose(
+            ledger_client, family_id, child_id, reminder_id, caregiver_id,
+            now_epoch_sec=now_epoch_sec, ssm_client=ssm_client,
+        )
+        if "error" in logged:
+            return logged["error"]
+        dose_id = logged["doseId"]
+    elif status == "given":
+        # A dose logged separately (scanned and checked) can also close the reminder.
         ledger = deps.ledger_get_child_ledger(ledger_client, family_id, child_id, now_epoch_sec=now_epoch_sec)
-        if not dose_id or not any(d.get("doseId") == dose_id for d in ledger.get("doses") or []):
+        if not any(d.get("doseId") == dose_id for d in ledger.get("doses") or []):
             return _error_response(
                 400, "DOSE_NOT_LOGGED", "Mark as given after the dose is checked and logged"
             )
@@ -1107,6 +1369,7 @@ def _handle_evaluate(
     )
 
     cabinet_offer: dict[str, Any] | None = None
+    reminder_source: dict[str, str] | None = None
     if identification_source == "label" and corroborated["formulation"] in {"drops", "syrup", "suspension", "tablet"}:
         candidate = _cabinet_item_from_label(
             corroborated, catalog_product, textract_lines, label.get("novaExtraction")
@@ -1119,6 +1382,20 @@ def _handle_evaluate(
                 },
                 "cabinetToken": issue_cabinet_token(family_id=family_id, item=candidate, now_epoch_sec=now_epoch),
             }
+        else:
+            reminder_source = {"cabinetProductId": candidate["productId"]}
+
+    # What a reminder for this medicine can point to (reminders need a saved medicine).
+    if identification_source == "cabinet":
+        reminder_source = {"cabinetProductId": str(cabinet_pid)}
+    elif cabinet_offer is not None:
+        reminder_source = {"cabinetToken": cabinet_offer["cabinetToken"]}
+    elif identification_source == "parent_confirmed":
+        reminder_source = (
+            {"cabinetProductId": str(confirmed_pid)}
+            if str(confirmed_pid) in cabinet_by_id
+            else {"catalogProductId": str(confirmed_pid)}
+        )
 
     return _json_response(
         200,
@@ -1135,6 +1412,7 @@ def _handle_evaluate(
             "expectedVersion": expected_version,
             "identificationCandidates": identification_candidates,
             "cabinetOffer": cabinet_offer,
+            "reminderSource": reminder_source,
             "disclaimer": deps.DISCLAIMER,
             "awsProof": {
                 "region": region,
@@ -1338,6 +1616,10 @@ def handle_event(
     if method == "DELETE" and m_push_item:
         return _handle_delete_push_subscription(active_ledger, m_push_item.group(1), m_push_item.group(2))
 
+    m_children = re.fullmatch(r"/v1/families/([^/]+)/children", path)
+    if method == "GET" and m_children:
+        return _handle_list_children(active_ledger, m_children.group(1))
+
     m_child = re.fullmatch(r"/v1/families/([^/]+)/children/([^/]+)", path)
     if method == "PUT" and m_child:
         return _handle_upsert_child(active_ledger, m_child.group(1), m_child.group(2), body)
@@ -1368,12 +1650,13 @@ def handle_event(
             body,
             now_epoch_sec=now_epoch_sec,
             scheduler_client=scheduler_client,
+            ssm_client=ssm_client,
         )
     m_resolve = re.fullmatch(
         r"/v1/families/([^/]+)/children/([^/]+)/reminders/([^/]+)/resolve", path
     )
     if method == "POST" and m_resolve:
-        return _handle_resolve_reminder(
+        resp = _handle_resolve_reminder(
             active_ledger,
             m_resolve.group(1),
             m_resolve.group(2),
@@ -1381,7 +1664,13 @@ def handle_event(
             body,
             now_epoch_sec=now_epoch_sec,
             scheduler_client=scheduler_client,
+            ssm_client=ssm_client,
         )
+        if resp["statusCode"] == 200 and user is not None and body.get("status") == "given" and not body.get("doseId"):
+            dose_id = json.loads(resp["body"]).get("doseId")
+            if dose_id:
+                notify_dose_logged(m_resolve.group(1), m_resolve.group(2), dose_id, user["userId"], client=lambda_client)
+        return resp
 
     m_cabinet = re.fullmatch(r"/v1/families/([^/]+)/cabinet", path)
     if method == "GET" and m_cabinet:

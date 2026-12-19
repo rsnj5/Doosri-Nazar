@@ -56,7 +56,7 @@ function StockLine({
             type="month"
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-100"
+            className="rounded-lg border border-white/15 bg-black/30 px-1.5 py-0.5 text-slate-100"
           />
         </label>
         <label className="flex flex-col text-slate-400">
@@ -67,10 +67,10 @@ function StockLine({
             step="any"
             value={remaining}
             onChange={(e) => setRemaining(e.target.value)}
-            className="w-20 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-100"
+            className="w-20 rounded-lg border border-white/15 bg-black/30 px-1.5 py-0.5 text-slate-100"
           />
         </label>
-        <button type="submit" className="rounded border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-sky-200">
+        <button type="submit" className="rounded-lg border border-sky-500/50 bg-sky-500/15 px-2 py-0.5 text-sky-200">
           Save
         </button>
         <button type="button" onClick={() => setEditing(false)} className="px-1 text-slate-400">
@@ -145,14 +145,14 @@ export function MedicineCabinetStrip({
   return (
     <section
       aria-label="Medicines at home"
-      className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg"
+      className="card"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <div>
-          <h2 className="text-sm font-semibold text-slate-100">Medicines at home</h2>
+          <h2 className="card-title">Medicines at home</h2>
           <p className="text-xs text-slate-400">Shared with your partner. We warn you about mix-ups and expiry.</p>
         </div>
-        <span className="rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+        <span className="rounded-full bg-white/10 border border-white/15 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
           {items.length}
         </span>
       </div>
@@ -162,7 +162,7 @@ export function MedicineCabinetStrip({
           {hazards.map((hazard) => (
             <div
               key={hazard.code}
-              className={`rounded-xl border px-3 py-2.5 text-xs ${
+              className={`rounded-2xl border px-3 py-2.5 text-xs ${
                 hazard.severity === "HIGH"
                   ? "border-red-500/40 bg-red-500/10 text-red-200"
                   : "border-amber-500/40 bg-amber-500/10 text-amber-200"
@@ -182,23 +182,23 @@ export function MedicineCabinetStrip({
           {items.map((item) => (
             <div
               key={item.productId}
-              className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3"
+              className="flex flex-col justify-between rounded-2xl border border-white/10 bg-black/20 p-3"
             >
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-xs font-semibold text-slate-100 leading-snug">{item.displayName}</h3>
-                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                  <span className="shrink-0 rounded-lg bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">
                     {item.formulation === "tablet" ? "Tablet" : item.formulation === "drops" ? "Drops" : "Syrup"}
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] text-slate-400">{strengthText(item)}</p>
                 {item.source === "label" ? (
-                  <span className="mt-1 inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <span className="mt-1 inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
                     <ShieldCheck className="h-3 w-3" aria-hidden="true" />
                     Read from label
                   </span>
                 ) : (
-                  <span className="mt-1 inline-block rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  <span className="mt-1 inline-block rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
                     Picked from list — check the strength on the bottle
                   </span>
                 )}
@@ -208,7 +208,7 @@ export function MedicineCabinetStrip({
                 <button
                   type="button"
                   onClick={() => onCheckFromCabinet(item)}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-800 hover:bg-emerald-600/90 border border-slate-700 hover:border-emerald-500 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/10 hover:bg-emerald-600/90 border border-white/15 hover:border-emerald-500 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors"
                 >
                   <Zap className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
                   Check a dose
@@ -217,7 +217,7 @@ export function MedicineCabinetStrip({
                   type="button"
                   aria-label={`Remove ${item.displayName}`}
                   onClick={() => onRemoveBottle(item.productId)}
-                  className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
+                  className="inline-flex items-center justify-center rounded-xl border border-white/10 bg-white/5 p-1.5 text-slate-400 hover:border-red-500/40 hover:text-red-300"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -226,19 +226,19 @@ export function MedicineCabinetStrip({
           ))}
         </div>
       ) : (
-        <p className="rounded-xl border border-dashed border-slate-800 p-3 text-center text-xs text-slate-500">
+        <p className="rounded-2xl border border-dashed border-white/10 p-3 text-center text-xs text-slate-500">
           No medicines saved yet. Add the ones you keep at home so we can warn you about mix-ups.
         </p>
       )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-3">
+      <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-3">
         <button
           type="button"
           onClick={() => {
             setMode(mode === "scan" ? "none" : "scan");
             setScanMessage(null);
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20"
+          className="inline-flex items-center gap-1 rounded-xl border border-sky-500/50 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20"
         >
           <Camera className="h-3.5 w-3.5" aria-hidden="true" />
           Scan a medicine
@@ -249,7 +249,7 @@ export function MedicineCabinetStrip({
             setMode(mode === "manual" ? "none" : "manual");
             setScanMessage(null);
           }}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/15 bg-white/10/70 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-slate-500"
         >
           <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
           Choose from list
@@ -257,19 +257,19 @@ export function MedicineCabinetStrip({
       </div>
 
       {mode === "scan" && (
-        <div className="mt-2 space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs" aria-label="Scan a medicine">
+        <div className="mt-2 space-y-2 rounded-2xl border border-white/10 bg-black/30/60 p-3 text-xs" aria-label="Scan a medicine">
           <p className="text-slate-400">
             Photograph the part of the label that says what each ml or tablet contains.
           </p>
           <div className="flex flex-wrap gap-1.5">
-            <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-medium text-slate-100 hover:border-sky-500/50">
+            <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-white/15 bg-white/10 px-3 py-1.5 font-medium text-slate-100 hover:border-sky-500/50">
               <Camera className="h-3.5 w-3.5" aria-hidden="true" />
               {scanning ? "Reading the label..." : "Take photo"}
               <input type="file" accept="image/*" capture="environment" className="sr-only" disabled={scanning} onChange={handleFile} />
             </label>
           </div>
           {scanMessage && (
-            <p role="status" className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-200">
+            <p role="status" className="rounded-xl border border-white/15 bg-white/5 px-2.5 py-1.5 text-slate-200">
               {scanMessage}
             </p>
           )}
@@ -277,7 +277,7 @@ export function MedicineCabinetStrip({
       )}
 
       {mode === "manual" && (
-        <div className="mt-2 space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
+        <div className="mt-2 space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs">
           <p className="text-amber-200/90">
             Make sure the name and strength match what is printed on your bottle or strip.
           </p>

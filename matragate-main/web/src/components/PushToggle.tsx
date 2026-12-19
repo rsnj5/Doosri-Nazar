@@ -38,7 +38,7 @@ export function PushToggle({ familyId }: { familyId: string }) {
   }
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-300 space-y-1">
+    <div className="rounded-2xl border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300 space-y-1">
       {state === "needs-home-screen" && (
         <p>On iPhone, add MatraGate to your Home Screen first (Share → Add to Home Screen), then open it from there to turn on reminder notifications.</p>
       )}
@@ -54,7 +54,7 @@ export function PushToggle({ familyId }: { familyId: string }) {
             type="button"
             disabled={busy}
             onClick={() => void toggle()}
-            className="inline-flex items-center gap-1 rounded-lg border border-sky-500/50 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/10 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-xl border border-sky-500/50 px-2.5 py-1 font-semibold text-sky-200 hover:bg-sky-500/10 disabled:opacity-50"
           >
             {state === "on" ? <BellOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Bell className="h-3.5 w-3.5" aria-hidden="true" />}
             {state === "on" ? "Turn off phone notifications" : "Turn on phone notifications"}
