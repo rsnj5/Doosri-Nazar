@@ -293,9 +293,10 @@ export class MatraGateStack extends cdk.Stack {
         SSM_KILL_SWITCH_PARAM: this.killSwitchParam.parameterName,
         EVENT_BUS_NAME: 'default',
         EVENT_SOURCE: 'matragate.safety',
-        // Nova 2 Lite is served inside ap-south-1 itself. Cross-Region profiles
-        // (apac./global.) are not available on the AWS free account plan.
-        BEDROCK_MODEL_ID: this.node.tryGetContext('bedrockModelId') ?? 'amazon.nova-2-lite-v1:0',
+        // Nova models are not served on-demand inside ap-south-1; the APAC
+        // inference profile keeps label photos within Asia-Pacific Regions.
+        // Cross-Region profiles need the paid plan (the free plan blocks them).
+        BEDROCK_MODEL_ID: this.node.tryGetContext('bedrockModelId') ?? 'apac.amazon.nova-lite-v1:0',
         USE_AWS_SSM: 'true',
         USE_AWS_POLLY: 'true',
         USE_AWS_EVENTBRIDGE: 'true',
