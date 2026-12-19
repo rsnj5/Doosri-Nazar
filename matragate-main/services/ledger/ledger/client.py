@@ -183,8 +183,9 @@ def _normalize_cabinet_item(item: dict[str, Any], default_added_at: str | None =
         normalized["expiry"] = expiry.strip()
     for key in ("quantityRemaining", "packSize", "lowStockThreshold"):
         val = item.get(key)
-        if isinstance(val, (int, float)) and not isinstance(val, bool) and val >= 0:
-            normalized[key] = float(val)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            # Stock is decremented atomically without a floor, so clamp negatives here.
+            normalized[key] = max(0.0, float(val))
     if "quantityRemaining" in normalized or "packSize" in normalized:
         unit = item.get("quantityUnit")
         if unit not in ("ml", "tablet"):
@@ -847,13 +848,45 @@ class LedgerClient:
                 }
             },
         ]
+        # Stock goes down in the same transaction as the dose, so the two never disagree.
+        # (No floor in the expression: DynamoDB cannot clamp, so reads clamp at 0.)
+        stock_update: dict[str, Any] | None = None
+        if cabinet_product_id and proposed_amount > 0:
+            stock_update = {
+                "Update": {
+                    "TableName": self.table_name,
+                    "Key": _serialize_item(
+                        {"PK": f"FAMILY#{family_id}", "SK": f"CABINET#{cabinet_product_id}"}
+                    ),
+                    "ConditionExpression": "attribute_exists(quantityRemaining)",
+                    "UpdateExpression": "SET quantityRemaining = quantityRemaining - :amt",
+                    "ExpressionAttributeValues": {":amt": {"N": str(Decimal(str(proposed_amount)))}},
+                }
+            }
 
-        try:
+        def _write(items: list[dict[str, Any]]) -> None:
             if _is_moto_client(self._client):
                 with _MOTO_TXN_LOCK:
-                    self._client.transact_write_items(TransactItems=transact_items)
+                    self._client.transact_write_items(TransactItems=items)
             else:
-                self._client.transact_write_items(TransactItems=transact_items)
+                self._client.transact_write_items(TransactItems=items)
+
+        try:
+            try:
+                _write(transact_items + ([stock_update] if stock_update else []))
+            except ClientError as exc:
+                reasons = exc.response.get("CancellationReasons", [])
+                stock_only = (
+                    stock_update is not None
+                    and exc.response.get("Error", {}).get("Code") == "TransactionCanceledException"
+                    and len(reasons) == 4
+                    and reasons[3].get("Code") == "ConditionalCheckFailed"
+                    and all(r.get("Code") in (None, "None") for r in reasons[:3])
+                )
+                if not stock_only:
+                    raise
+                # The bottle has no stock count (or was removed meanwhile): log the dose alone.
+                _write(transact_items)
         except ClientError as exc:
             error_code = exc.response.get("Error", {}).get("Code")
             if error_code != "TransactionCanceledException":
@@ -878,12 +911,6 @@ class LedgerClient:
                 ),
                 current_version=current_version,
             ) from exc
-
-        if cabinet_product_id:
-            try:
-                self.consume_cabinet_stock(family_id, str(cabinet_product_id), proposed_amount)
-            except Exception:  # stock tracking must never undo a committed dose
-                pass
 
         return {
             "doseId": dose_id,
