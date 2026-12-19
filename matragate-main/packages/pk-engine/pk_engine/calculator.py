@@ -8,8 +8,25 @@ from typing import Any
 
 PCM_SINGLE_CAP_MG_PER_KG = 15.0
 PCM_24H_CAP_MG_PER_KG = 60.0
+IBU_SINGLE_CAP_MG_PER_KG = 10.0
+IBU_24H_CAP_MG_PER_KG = 30.0
+PCM_MIN_INTERVAL_HOURS = 4.0
+IBU_MIN_INTERVAL_HOURS = 6.0
 ROLLING_WINDOW_SECONDS = 86400
 DEFAULT_NO_PRIOR_PCM_HOURS_X10 = 240
+DEFAULT_NO_PRIOR_DOSE_HOURS_X10 = 240
+
+# Weight-based limits stop scaling at the adult maximum, so a heavy child is never allowed
+# more than an adult: paracetamol 1000 mg/dose and 4000 mg/day (15 and 60 mg/kg reach these
+# at 66.7 kg), ibuprofen 400 mg/dose and 1200 mg/day (10 and 30 mg/kg reach these at 40 kg).
+PCM_ADULT_MAX_SINGLE_MG = 1000
+PCM_ADULT_MAX_24H_MG = 4000
+IBU_ADULT_MAX_SINGLE_MG = 400
+IBU_ADULT_MAX_24H_MG = 1200
+
+# Only these ingredients have dose rules. Any other active ingredient in a proposed dose is
+# reported as "not checked" and the dose is refused (never passed silently).
+DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen"})
 
 
 def _to_decimal(value: float | int | str | Decimal) -> Decimal:
@@ -36,6 +53,30 @@ def ceil_mg_per_kg_x100(
         ctx.rounding = ROUND_CEILING
         scaled = (dose_d * Decimal("100")) / weight_d
         return int(scaled.to_integral_value(rounding=ROUND_CEILING))
+
+
+def ceil_mg_per_kg_x100_capped(
+    dose_mg: float | int | Decimal,
+    weight_kg: float | int | Decimal,
+    *,
+    cap_mg_per_kg: float | int | Decimal,
+    adult_max_mg: float | int | Decimal,
+) -> int:
+    """mg/kg * 100 using a dosing weight capped where cap_mg_per_kg reaches the adult maximum.
+
+    Equivalent to ceil(max(dose*100/weight, dose*100*cap/adult_max)): the second term is the
+    dose expressed against the heaviest weight the per-kg rule applies to.
+    """
+    by_weight = ceil_mg_per_kg_x100(dose_mg, weight_kg)
+    dose_d = _to_decimal(dose_mg)
+    if dose_d == 0:
+        return by_weight
+    with localcontext() as ctx:
+        ctx.prec = 50
+        ctx.rounding = ROUND_CEILING
+        scaled = (dose_d * Decimal("100") * _to_decimal(cap_mg_per_kg)) / _to_decimal(adult_max_mg)
+        by_adult_max = int(scaled.to_integral_value(rounding=ROUND_CEILING))
+    return max(by_weight, by_adult_max)
 
 
 def floor_hours_x10(elapsed_seconds: int | float) -> int:
@@ -102,6 +143,7 @@ def compute_pk_and_context(
     prior_pcm_mg = Decimal("0")
     prior_ibu_mg = Decimal("0")
     last_pcm_epoch: int | None = None
+    last_ibu_epoch: int | None = None
 
     for dose in prior_24h_doses or []:
         ts = _parse_dose_epoch_sec(dose)
@@ -117,11 +159,32 @@ def compute_pk_and_context(
         if dose_pcm > 0:
             if last_pcm_epoch is None or ts > last_pcm_epoch:
                 last_pcm_epoch = ts
+        if dose_ibu > 0:
+            if last_ibu_epoch is None or ts > last_ibu_epoch:
+                last_ibu_epoch = ts
 
-    pcm_single_x100 = ceil_mg_per_kg_x100(proposed_pcm_mg, weight_d)
-    pcm_24h_x100 = ceil_mg_per_kg_x100(prior_pcm_mg + proposed_pcm_mg, weight_d)
-    ibu_single_x100 = ceil_mg_per_kg_x100(proposed_ibu_mg, weight_d)
-    ibu_24h_x100 = ceil_mg_per_kg_x100(prior_ibu_mg + proposed_ibu_mg, weight_d)
+    pcm_single_x100 = ceil_mg_per_kg_x100_capped(
+        proposed_pcm_mg, weight_d,
+        cap_mg_per_kg=PCM_SINGLE_CAP_MG_PER_KG, adult_max_mg=PCM_ADULT_MAX_SINGLE_MG,
+    )
+    pcm_24h_x100 = ceil_mg_per_kg_x100_capped(
+        prior_pcm_mg + proposed_pcm_mg, weight_d,
+        cap_mg_per_kg=PCM_24H_CAP_MG_PER_KG, adult_max_mg=PCM_ADULT_MAX_24H_MG,
+    )
+    ibu_single_x100 = ceil_mg_per_kg_x100_capped(
+        proposed_ibu_mg, weight_d,
+        cap_mg_per_kg=IBU_SINGLE_CAP_MG_PER_KG, adult_max_mg=IBU_ADULT_MAX_SINGLE_MG,
+    )
+    ibu_24h_x100 = ceil_mg_per_kg_x100_capped(
+        prior_ibu_mg + proposed_ibu_mg, weight_d,
+        cap_mg_per_kg=IBU_24H_CAP_MG_PER_KG, adult_max_mg=IBU_ADULT_MAX_24H_MG,
+    )
+
+    unchecked_ingredients = sorted(
+        str(name).strip().lower()
+        for name, amount in (proposed_ingredients_mg or {}).items()
+        if _to_decimal(amount) > 0 and str(name).strip().lower() not in DOSE_RULED_INGREDIENTS
+    )
 
     has_prior_pcm_dose = last_pcm_epoch is not None
     if has_prior_pcm_dose:
@@ -131,6 +194,14 @@ def compute_pk_and_context(
     else:
         hours_since_last_pcm_x10 = DEFAULT_NO_PRIOR_PCM_HOURS_X10
         hours_since_last_pcm = None
+
+    has_prior_ibu_dose = last_ibu_epoch is not None
+    if last_ibu_epoch is not None:
+        hours_since_last_ibu_x10 = floor_hours_x10(now_sec - last_ibu_epoch)
+        hours_since_last_ibu: float | None = hours_since_last_ibu_x10 / 10.0
+    else:
+        hours_since_last_ibu_x10 = DEFAULT_NO_PRIOR_DOSE_HOURS_X10
+        hours_since_last_ibu = None
 
     cedar_context: dict[str, Any] = {
         "label_verified": bool(label_verified),
@@ -143,6 +214,9 @@ def compute_pk_and_context(
         "ibu_24h_projected_mg_per_kg_x100": ibu_24h_x100,
         "has_prior_pcm_dose": has_prior_pcm_dose,
         "hours_since_last_pcm_x10": hours_since_last_pcm_x10,
+        "has_prior_ibu_dose": has_prior_ibu_dose,
+        "hours_since_last_ibu_x10": hours_since_last_ibu_x10,
+        "has_unchecked_ingredient": bool(unchecked_ingredients),
         "contains_cpm_pe_fdc": bool(contains_cpm_pe_fdc),
         "is_split_tablet": bool(is_split_tablet),
         "is_non_splittable": bool(is_non_splittable),
@@ -157,6 +231,12 @@ def compute_pk_and_context(
         "pcmSingleCapMgPerKg": PCM_SINGLE_CAP_MG_PER_KG,
         "pcm24hCapMgPerKg": PCM_24H_CAP_MG_PER_KG,
         "hoursSinceLastPcm": hours_since_last_pcm,
+        "ibuSingleMgPerKg": ibu_single_x100 / 100.0,
+        "ibu24hProjectedMgPerKg": ibu_24h_x100 / 100.0,
+        "ibuSingleCapMgPerKg": IBU_SINGLE_CAP_MG_PER_KG,
+        "ibu24hCapMgPerKg": IBU_24H_CAP_MG_PER_KG,
+        "hoursSinceLastIbu": hours_since_last_ibu,
+        "uncheckedIngredients": unchecked_ingredients,
         "cedarContext": cedar_context,
     }
 

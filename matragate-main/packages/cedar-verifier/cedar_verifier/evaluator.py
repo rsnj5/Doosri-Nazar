@@ -55,6 +55,7 @@ POLICY_TO_REASON_CODE: dict[str, str] = {
     "forbid_under_6m_ibuprofen": "UNDER_6M_IBUPROFEN",
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
+    "forbid_unchecked_ingredient": "NO_DOSE_RULE",
 }
 
 

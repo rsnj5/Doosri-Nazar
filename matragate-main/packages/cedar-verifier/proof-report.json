@@ -1,16 +1,16 @@
 {
   "verified": true,
   "solver": "This is cvc5 version 1.1.2",
-  "policySha256": "6c08abb4c1abacde9fd188df0b69119d4a5e49d4a29461ef9034070316d262e1",
-  "schemaSha256": "adfb6cd6bdfad58cf5916fefef3e9a0426412f6f92984e59b9a27f4e66a8ee0d",
+  "policySha256": "72b190581b7f01cb66d391d812e466779c1659abbf7981c41057fe3783510946",
+  "schemaSha256": "679371f99b5bcb15b739980efdb3e1cf781ade1bf2727f9d4172cae5862acf57",
   "theorems": [
     {
       "id": "T1_single_dose_cap_never_permitted",
       "requirement": "REQ-01",
       "description": "No dose > 15.00 mg/kg paracetamol or > 10.00 mg/kg ibuprofen can ever be permitted",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -20,8 +20,8 @@
       "requirement": "REQ-02",
       "description": "No cumulative 24h projected intake > 60.00 mg/kg paracetamol or > 30.00 mg/kg ibuprofen can ever be permitted",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -31,8 +31,19 @@
       "requirement": "REQ-03",
       "description": "No paracetamol dose within < 4.0 hours of a prior paracetamol dose can ever be permitted",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
+      ],
+      "counterexamples": 0,
+      "proved": true
+    },
+    {
+      "id": "T3b_ibuprofen_min_interval_never_violated",
+      "requirement": "REQ-03.3",
+      "description": "No ibuprofen dose within < 6.0 hours of a prior ibuprofen dose can ever be permitted",
+      "requestEnvs": [
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -42,8 +53,8 @@
       "requirement": "REQ-04.1",
       "description": "No CPM + phenylephrine FDC can ever be permitted for a child under 48 months",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -53,8 +64,8 @@
       "requirement": "REQ-04.2",
       "description": "No ibuprofen dose can ever be permitted for an infant under 6 months",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -64,8 +75,8 @@
       "requirement": "REQ-05.1",
       "description": "No unverified label or OCR confidence < 85% can ever be permitted",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -75,8 +86,8 @@
       "requirement": "REQ-05.2",
       "description": "No request can ever be permitted when emergency kill switch is active",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -86,8 +97,19 @@
       "requirement": "REQ-06",
       "description": "No split tablet can ever be permitted if non-splittable or child under 144 months",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
+      ],
+      "counterexamples": 0,
+      "proved": true
+    },
+    {
+      "id": "T11_unchecked_ingredient_never_permitted",
+      "requirement": "REQ-14",
+      "description": "No dose containing an ingredient without a dose rule can ever be permitted",
+      "requestEnvs": [
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -97,8 +119,8 @@
       "requirement": "REQ-09",
       "description": "No request can ever be permitted while concurrent duplicate caregiver window is active",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -108,8 +130,8 @@
       "requirement": "REQ-05.3",
       "description": "At least one well-formed safe request evaluates to ALLOW across ApproveDose and CommitDose",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true
@@ -119,8 +141,8 @@
       "requirement": "REQ-01..REQ-06",
       "description": "Every Cedar policy evaluates without runtime errors for all well-formed inputs",
       "requestEnvs": [
-        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)",
-        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)"
+        "(MatraGate::Caregiver -> MatraGate::Action::\"ApproveDose\" -> MatraGate::ChildProfile)",
+        "(MatraGate::Caregiver -> MatraGate::Action::\"CommitDose\" -> MatraGate::ChildProfile)"
       ],
       "counterexamples": 0,
       "proved": true

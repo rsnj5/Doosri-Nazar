@@ -163,12 +163,34 @@ async fn t10_duplicate_caregiver_window_never_permitted() {
 }
 
 #[tokio::test]
+async fn t3b_ibuprofen_min_interval_never_violated() {
+    run_disjoint_proof(
+        "T3b_ibuprofen_min_interval_never_violated",
+        "REQ-03.3",
+        "No ibuprofen dose < 6.0h after prior ibuprofen dose permitted",
+        "context.has_prior_ibu_dose == true && context.ibu_single_mg_per_kg_x100 > 0 && context.hours_since_last_ibu_x10 < 60",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn t11_unchecked_ingredient_never_permitted() {
+    run_disjoint_proof(
+        "T11_unchecked_ingredient_never_permitted",
+        "REQ-14",
+        "No dose with an ingredient lacking a dose rule permitted",
+        "context.has_unchecked_ingredient == true",
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn z_emit_verified_proof_report() {
     let report = run_all_proofs_and_build_report()
         .await
         .unwrap_or_else(|e| panic!("Formal SMT verification failed: {e}"));
     assert!(report.verified);
-    assert!(report.theorems.len() >= 11);
+    assert!(report.theorems.len() >= 13);
     assert!(report.theorems.iter().all(|t| t.proved && t.counterexamples == 0));
 
     let (_, _, report_path) = repo_paths();

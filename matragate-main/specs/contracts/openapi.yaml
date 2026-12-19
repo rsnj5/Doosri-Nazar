@@ -380,6 +380,21 @@ components:
           type: number
         hoursSinceLastPcm:
           type: ["number", "null"]
+        ibuSingleMgPerKg:
+          type: number
+        ibu24hProjectedMgPerKg:
+          type: number
+        ibuSingleCapMgPerKg:
+          type: number
+        ibu24hCapMgPerKg:
+          type: number
+        hoursSinceLastIbu:
+          type: ["number", "null"]
+        uncheckedIngredients:
+          type: array
+          description: Active ingredients with no MATRAGATE dose rule. Non-empty means NO_DOSE_RULE ("Not checked — ask a pharmacist").
+          items:
+            type: string
         cedarContext:
           type: object
           description: Exact payload conforming to specs/contracts/pk-context.schema.json
@@ -439,6 +454,7 @@ components:
               - UNSAFE_TABLET_SPLIT
               - KILL_SWITCH_ACTIVE
               - DUPLICATE_CAREGIVER_WINDOW
+              - NO_DOSE_RULE
         cedarPoliciesTriggered:
           type: array
           items:

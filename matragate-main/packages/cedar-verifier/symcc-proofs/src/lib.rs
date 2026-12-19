@@ -295,6 +295,12 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
             "context.has_prior_pcm_dose == true && context.hours_since_last_pcm_x10 < 40",
         ),
         (
+            "T3b_ibuprofen_min_interval_never_violated",
+            "REQ-03.3",
+            "No ibuprofen dose within < 6.0 hours of a prior ibuprofen dose can ever be permitted",
+            "context.has_prior_ibu_dose == true && context.ibu_single_mg_per_kg_x100 > 0 && context.hours_since_last_ibu_x10 < 60",
+        ),
+        (
             "T4_under_4_cpm_pe_never_permitted",
             "REQ-04.1",
             "No CPM + phenylephrine FDC can ever be permitted for a child under 48 months",
@@ -323,6 +329,12 @@ pub async fn run_all_proofs_and_build_report() -> Result<ProofReport, String> {
             "REQ-06",
             "No split tablet can ever be permitted if non-splittable or child under 144 months",
             "context.is_split_tablet == true && (context.is_non_splittable == true || context.child_age_months < 144)",
+        ),
+        (
+            "T11_unchecked_ingredient_never_permitted",
+            "REQ-14",
+            "No dose containing an ingredient without a dose rule can ever be permitted",
+            "context.has_unchecked_ingredient == true",
         ),
         (
             "T10_duplicate_caregiver_window_never_permitted",

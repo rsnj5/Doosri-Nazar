@@ -22,6 +22,9 @@ def _safe_context(**overrides) -> dict:
         "ibu_24h_projected_mg_per_kg_x100": 0,
         "has_prior_pcm_dose": False,
         "hours_since_last_pcm_x10": 240,
+        "has_prior_ibu_dose": False,
+        "hours_since_last_ibu_x10": 240,
+        "has_unchecked_ingredient": False,
         "contains_cpm_pe_fdc": False,
         "is_split_tablet": False,
         "is_non_splittable": False,
@@ -183,3 +186,45 @@ def test_proof_report_verification_detects_tampering(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert get_policy_metadata(proof_report_path=tampered)["symccVerified"] is False
+
+
+def test_req14_unchecked_ingredient_is_never_allowed() -> None:
+    res = _eval(_safe_context(child_age_months=60, has_unchecked_ingredient=True))
+    assert res["verdict"] == "DENY"
+    assert "NO_DOSE_RULE" in res["reasonCodes"]
+    assert "forbid_unchecked_ingredient" in res["cedarPoliciesTriggered"]
+
+
+def test_req03_ibuprofen_min_interval_six_hours() -> None:
+    blocked = _eval(
+        _safe_context(
+            child_age_months=60,
+            pcm_single_mg_per_kg_x100=0,
+            pcm_24h_projected_mg_per_kg_x100=0,
+            ibu_single_mg_per_kg_x100=556,
+            ibu_24h_projected_mg_per_kg_x100=1112,
+            has_prior_ibu_dose=True,
+            hours_since_last_ibu_x10=59,
+        )
+    )
+    assert blocked["verdict"] == "DENY"
+    assert "MIN_INTERVAL_VIOLATED" in blocked["reasonCodes"]
+
+    allowed = _eval(
+        _safe_context(
+            child_age_months=60,
+            pcm_single_mg_per_kg_x100=0,
+            pcm_24h_projected_mg_per_kg_x100=0,
+            ibu_single_mg_per_kg_x100=556,
+            ibu_24h_projected_mg_per_kg_x100=1112,
+            has_prior_ibu_dose=True,
+            hours_since_last_ibu_x10=60,
+        )
+    )
+    assert allowed["verdict"] == "ALLOW"
+
+    # A recent ibuprofen dose does not block a paracetamol-only dose.
+    pcm_only = _eval(
+        _safe_context(child_age_months=60, has_prior_ibu_dose=True, hours_since_last_ibu_x10=10)
+    )
+    assert pcm_only["verdict"] == "ALLOW"

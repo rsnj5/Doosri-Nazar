@@ -16,6 +16,9 @@
     "ibu_24h_projected_mg_per_kg_x100",
     "has_prior_pcm_dose",
     "hours_since_last_pcm_x10",
+    "has_prior_ibu_dose",
+    "hours_since_last_ibu_x10",
+    "has_unchecked_ingredient",
     "contains_cpm_pe_fdc",
     "is_split_tablet",
     "is_non_splittable",
@@ -45,22 +48,22 @@
     "pcm_single_mg_per_kg_x100": {
       "type": "integer",
       "minimum": 0,
-      "description": "Proposed single paracetamol dose in mg/kg * 100 (ceil-rounded). Ceiling: 1500 (15.00 mg/kg)."
+      "description": "Proposed single paracetamol dose in mg/kg * 100 (ceil-rounded). Ceiling: 1500 (15.00 mg/kg). Dosing weight capped at the adult maximum (1000 mg/dose)."
     },
     "pcm_24h_projected_mg_per_kg_x100": {
       "type": "integer",
       "minimum": 0,
-      "description": "Projected rolling 24h paracetamol total (prior + proposed) in mg/kg * 100 (ceil-rounded). Ceiling: 6000 (60.00 mg/kg/day)."
+      "description": "Projected rolling 24h paracetamol total (prior + proposed) in mg/kg * 100 (ceil-rounded). Ceiling: 6000 (60.00 mg/kg/day). Dosing weight capped at the adult maximum (4000 mg/day)."
     },
     "ibu_single_mg_per_kg_x100": {
       "type": "integer",
       "minimum": 0,
-      "description": "Proposed single ibuprofen dose in mg/kg * 100 (ceil-rounded). Ceiling: 1000 (10.00 mg/kg)."
+      "description": "Proposed single ibuprofen dose in mg/kg * 100 (ceil-rounded). Ceiling: 1000 (10.00 mg/kg). Dosing weight capped at the adult OTC maximum (400 mg/dose)."
     },
     "ibu_24h_projected_mg_per_kg_x100": {
       "type": "integer",
       "minimum": 0,
-      "description": "Projected rolling 24h ibuprofen total in mg/kg * 100 (ceil-rounded). Ceiling: 3000 (30.00 mg/kg/day)."
+      "description": "Projected rolling 24h ibuprofen total in mg/kg * 100 (ceil-rounded). Ceiling: 3000 (30.00 mg/kg/day). Dosing weight capped at the adult OTC maximum (1200 mg/day)."
     },
     "has_prior_pcm_dose": {
       "type": "boolean",
@@ -70,6 +73,19 @@
       "type": "integer",
       "minimum": 0,
       "description": "Hours elapsed since last paracetamol dose * 10 (floor-rounded). Minimum safe interval: 40 (4.0h)."
+    },
+    "has_prior_ibu_dose": {
+      "type": "boolean",
+      "description": "True if at least one ibuprofen-containing dose exists in the rolling 24h ledger."
+    },
+    "hours_since_last_ibu_x10": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hours elapsed since last ibuprofen dose * 10 (floor-rounded). Minimum safe interval: 60 (6.0h)."
+    },
+    "has_unchecked_ingredient": {
+      "type": "boolean",
+      "description": "True if the proposed dose contains any active ingredient without a MATRAGATE dose rule (only paracetamol and ibuprofen have rules). Such doses are refused as 'Not checked — ask a pharmacist'."
     },
     "contains_cpm_pe_fdc": {
       "type": "boolean",

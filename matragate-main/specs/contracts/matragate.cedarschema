@@ -28,6 +28,11 @@ namespace MatraGate {
     // Inter-dose timing: hours * 10, floor-rounded (REQ-03)
     has_prior_pcm_dose: Bool,
     hours_since_last_pcm_x10: Long,
+    has_prior_ibu_dose: Bool,
+    hours_since_last_ibu_x10: Long,
+
+    // Any active ingredient without a dose rule: refused as "not checked" (REQ-14)
+    has_unchecked_ingredient: Bool,
 
     // Indian FDC & formulation safety flags (REQ-04, REQ-06)
     contains_cpm_pe_fdc: Bool,

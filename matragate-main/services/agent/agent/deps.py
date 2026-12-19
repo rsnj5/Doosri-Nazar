@@ -321,6 +321,18 @@ def _ceil_mg_per_kg_x100(dose_mg: float, weight_kg: float) -> int:
     return int(scaled.to_integral_value(rounding=ROUND_CEILING))
 
 
+def _ceil_capped_x100(dose_mg: float, weight_kg: float, cap_mg_per_kg: float, adult_max_mg: float) -> int:
+    """mg/kg*100 with the dosing weight capped where the per-kg cap reaches the adult maximum."""
+    if dose_mg <= 0:
+        return 0
+    by_weight = _ceil_mg_per_kg_x100(dose_mg, weight_kg)
+    scaled = (Decimal(str(dose_mg)) * Decimal("100") * Decimal(str(cap_mg_per_kg))) / Decimal(str(adult_max_mg))
+    return max(by_weight, int(scaled.to_integral_value(rounding=ROUND_CEILING)))
+
+
+_DOSE_RULED_INGREDIENTS = frozenset({"paracetamol", "ibuprofen"})
+
+
 def _floor_hours_x10(elapsed_seconds: float) -> int:
     if elapsed_seconds <= 0:
         return 0
@@ -350,6 +362,7 @@ def _fallback_compute_pk_and_context(
 
     proposed_pcm_mg = 0.0
     proposed_ibu_mg = 0.0
+    unchecked: list[str] = []
     for ing in proposed_ingredients:
         name = str(ing.get("name") or "")
         dose_mg = float(ing.get("proposedDoseMg") or 0.0)
@@ -357,10 +370,13 @@ def _fallback_compute_pk_and_context(
             proposed_pcm_mg += dose_mg
         elif name == "ibuprofen":
             proposed_ibu_mg += dose_mg
+        elif dose_mg > 0 and name not in _DOSE_RULED_INGREDIENTS:
+            unchecked.append(name)
 
     prior_pcm_24h_mg = 0.0
     prior_ibu_24h_mg = 0.0
     last_pcm_epoch: int | None = None
+    last_ibu_epoch: int | None = None
 
     for d in prior_doses:
         ts_epoch = d.get("timestampEpochSec")
@@ -381,6 +397,8 @@ def _fallback_compute_pk_and_context(
         prior_ibu_24h_mg += ibu_val
         if pcm_val > 0 and (last_pcm_epoch is None or ts_epoch > last_pcm_epoch):
             last_pcm_epoch = int(ts_epoch)
+        if ibu_val > 0 and (last_ibu_epoch is None or ts_epoch > last_ibu_epoch):
+            last_ibu_epoch = int(ts_epoch)
 
     has_prior_pcm = last_pcm_epoch is not None
     if has_prior_pcm and last_pcm_epoch is not None:
@@ -390,10 +408,17 @@ def _fallback_compute_pk_and_context(
         hours_since_x10 = 240
         hours_since_float = None
 
-    pcm_single_x100 = _ceil_mg_per_kg_x100(proposed_pcm_mg, child_weight_kg)
-    pcm_24h_x100 = _ceil_mg_per_kg_x100(prior_pcm_24h_mg + proposed_pcm_mg, child_weight_kg)
-    ibu_single_x100 = _ceil_mg_per_kg_x100(proposed_ibu_mg, child_weight_kg)
-    ibu_24h_x100 = _ceil_mg_per_kg_x100(prior_ibu_24h_mg + proposed_ibu_mg, child_weight_kg)
+    if last_ibu_epoch is not None:
+        ibu_hours_x10 = _floor_hours_x10(max(0, now - last_ibu_epoch))
+        ibu_hours_float: float | None = round(ibu_hours_x10 / 10.0, 1)
+    else:
+        ibu_hours_x10 = 240
+        ibu_hours_float = None
+
+    pcm_single_x100 = _ceil_capped_x100(proposed_pcm_mg, child_weight_kg, 15, 1000)
+    pcm_24h_x100 = _ceil_capped_x100(prior_pcm_24h_mg + proposed_pcm_mg, child_weight_kg, 60, 4000)
+    ibu_single_x100 = _ceil_capped_x100(proposed_ibu_mg, child_weight_kg, 10, 400)
+    ibu_24h_x100 = _ceil_capped_x100(prior_ibu_24h_mg + proposed_ibu_mg, child_weight_kg, 30, 1200)
 
     is_split_tablet = (
         proposed_unit == "tablet" and not math.isclose(float(proposed_amount) % 1.0, 0.0, abs_tol=1e-6)
@@ -410,6 +435,9 @@ def _fallback_compute_pk_and_context(
         "ibu_24h_projected_mg_per_kg_x100": ibu_24h_x100,
         "has_prior_pcm_dose": bool(has_prior_pcm),
         "hours_since_last_pcm_x10": hours_since_x10,
+        "has_prior_ibu_dose": last_ibu_epoch is not None,
+        "hours_since_last_ibu_x10": ibu_hours_x10,
+        "has_unchecked_ingredient": bool(unchecked),
         "contains_cpm_pe_fdc": bool(contains_cpm_pe_fdc),
         "is_split_tablet": bool(is_split_tablet),
         "is_non_splittable": bool(is_non_splittable),
@@ -426,6 +454,12 @@ def _fallback_compute_pk_and_context(
         "pcmSingleCapMgPerKg": 15.0,
         "pcm24hCapMgPerKg": 60.0,
         "hoursSinceLastPcm": hours_since_float,
+        "ibuSingleMgPerKg": round(ibu_single_x100 / 100.0, 2),
+        "ibu24hProjectedMgPerKg": round(ibu_24h_x100 / 100.0, 2),
+        "ibuSingleCapMgPerKg": 10.0,
+        "ibu24hCapMgPerKg": 30.0,
+        "hoursSinceLastIbu": ibu_hours_float,
+        "uncheckedIngredients": sorted(set(unchecked)),
         "cedarContext": cedar_context,
     }
     return {"pkSummary": pk_summary, "cedarContext": cedar_context}
@@ -536,8 +570,11 @@ when {
 @id("forbid_min_interval_violated")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when {
-  context.has_prior_pcm_dose == true &&
-  context.hours_since_last_pcm_x10 < 40
+  (context.has_prior_pcm_dose == true &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.has_prior_ibu_dose == true &&
+   context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_ibu_x10 < 60)
 };
 
 @id("forbid_under_4_cpm_pe_fdc")
@@ -564,6 +601,10 @@ when {
 @id("forbid_duplicate_caregiver_window")
 forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
 when { context.duplicate_window_active == true };
+
+@id("forbid_unchecked_ingredient")
+forbid(principal, action == MatraGate::Action::"ApproveDose", resource)
+when { context.has_unchecked_ingredient == true };
 """.strip()
 
 POLICY_TO_REASON: dict[str, str] = {
@@ -576,6 +617,7 @@ POLICY_TO_REASON: dict[str, str] = {
     "forbid_under_6m_ibuprofen": "UNDER_6M_IBUPROFEN",
     "forbid_unsafe_tablet_split": "UNSAFE_TABLET_SPLIT",
     "forbid_duplicate_caregiver_window": "DUPLICATE_CAREGIVER_WINDOW",
+    "forbid_unchecked_ingredient": "NO_DOSE_RULE",
 }
 
 

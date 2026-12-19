@@ -56,8 +56,11 @@ forbid(
   action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
   resource is MatraGate::ChildProfile
 ) when {
-  context.has_prior_pcm_dose == true &&
-  context.hours_since_last_pcm_x10 < 40
+  (context.has_prior_pcm_dose == true &&
+   context.hours_since_last_pcm_x10 < 40) ||
+  (context.has_prior_ibu_dose == true &&
+   context.ibu_single_mg_per_kg_x100 > 0 &&
+   context.hours_since_last_ibu_x10 < 60)
 };
 
 @id("forbid_under_4_cpm_pe_fdc")
@@ -97,4 +100,13 @@ forbid(
   resource is MatraGate::ChildProfile
 ) when {
   context.duplicate_window_active == true
+};
+
+@id("forbid_unchecked_ingredient")
+forbid(
+  principal is MatraGate::Caregiver,
+  action in [MatraGate::Action::"ApproveDose", MatraGate::Action::"CommitDose"],
+  resource is MatraGate::ChildProfile
+) when {
+  context.has_unchecked_ingredient == true
 };
