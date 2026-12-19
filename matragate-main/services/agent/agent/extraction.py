@@ -15,7 +15,7 @@ import boto3
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BEDROCK_MODEL_ID = "apac.amazon.nova-lite-v1:0"
+DEFAULT_BEDROCK_MODEL_ID = "amazon.nova-2-lite-v1:0"
 
 NOVA_EXTRACTION_PROMPT = """You are reading an Indian OTC medicine bottle or blister strip label for pediatric safety verification.
 Focus FIRST on the printed generic Indian Pharmacopoeia (IP) salt composition panel ("Each ml contains...", "Each 5 ml contains...", "Each tablet contains...").
