@@ -121,12 +121,60 @@ aws cloudfront create-invalidation --distribution-id <PwaDistributionId> --paths
 ## 9. Try it
 
 1. Open `PwaDistributionDomain` on your phone.
-2. Sign up (Cognito emails a code), then tap **Create our family** and **Share with your partner**.
+2. Sign up (Cognito emails a code) or tap **Continue with Google** (section 10), then tap **Start our family** and **Invite**.
 3. Your partner opens the invite link and signs up.
 4. Each of you taps **Turn on phone notifications**. On iPhone, first add the app to the Home Screen.
 5. Scan real labels. If a scan fails, see the Lambda logs in CloudWatch (`MatraGateApiLogGroup…`). If the log mentions the model ID or access to it, check step 1.5. To try a different Bedrock model that is offered in Mumbai, redeploy with `npx cdk deploy -c vapidSubject=mailto:<your email> -c bedrockModelId=<model ID>`.
 
 Cognito's built-in email sends about 50 emails a day, which is enough for testing.
+
+## 10. Continue with Google (optional)
+
+1. In the [Google Cloud console](https://console.cloud.google.com/apis/credentials), create a project, set up the **OAuth consent screen** (External, add your testers' emails while it is in testing), then **Create credentials > OAuth client ID > Web application**.
+2. Deploy once without Google is fine; you need the sign-in domain name first. It is `https://matragate-<your 12-digit account ID>.auth.ap-south-1.amazoncognito.com`.
+3. In the Google OAuth client, add **Authorized redirect URI**: `https://matragate-<account ID>.auth.ap-south-1.amazoncognito.com/oauth2/idpresponse`. Note the client ID and client secret.
+4. Store the secret in AWS (not in git, not in chat):
+   ```powershell
+   aws secretsmanager create-secret --name matragate/google-oauth-client-secret --secret-string "<Google client secret>" --region ap-south-1
+   ```
+   Secrets Manager costs about US$0.40 a month for this secret.
+5. Deploy with Google turned on:
+   ```powershell
+   cd infra
+   npx cdk deploy -c vapidSubject=mailto:<your email> -c googleClientId=<Google client ID>
+   ```
+   Note the new output `SignInDomain`.
+6. Rebuild the app (step 8) with one more line before `npm run build`:
+   ```powershell
+   $env:VITE_COGNITO_DOMAIN = "<SignInDomain>"
+   ```
+
+If the domain name `matragate-<account ID>` is taken, add `-c authDomainPrefix=<another name>` to the deploy.
+
+## 11. Android app
+
+The Android app is the same app packaged with Capacitor (`web/android`). Two ways to get the APK:
+
+**A. Let GitHub build it (no Android Studio needed).**
+1. On GitHub: **Settings > Secrets and variables > Actions > Variables**, add `VITE_API_BASE_URL`, `VITE_COGNITO_CLIENT_ID` and `VITE_COGNITO_DOMAIN` (the stack outputs; these are not secrets).
+2. **Actions > Android app (APK) > Run workflow.**
+3. When it finishes, open the run and download **MatraGate-android-apk** under Artifacts. Unzip it to get `app-debug.apk`.
+4. Copy it to the phone and open it. Android asks you to allow installing from this source; allow it once.
+
+**B. Build on your PC with Android Studio.**
+```powershell
+cd web
+$env:VITE_API_BASE_URL = "<HttpApiEndpoint>"
+$env:VITE_COGNITO_CLIENT_ID = "<UserPoolClientId>"
+$env:VITE_COGNITO_DOMAIN = "<SignInDomain>"
+npm run android
+```
+Android Studio opens; press **Run** with the phone connected by USB (developer mode on).
+
+Notes:
+- Google sign-in opens in a secure browser tab and comes back to the app through `com.matragate.app://auth`, which the stack already allows.
+- Phone notifications for reminders use web push, which works in the website but not inside the Android app yet. Reminders still show in the app.
+- The APK is a debug build, fine for testing and judging. Publishing on the Play Store needs a signed release build.
 
 ## Updating and removing
 
