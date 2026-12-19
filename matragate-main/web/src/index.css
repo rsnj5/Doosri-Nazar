@@ -5,8 +5,100 @@
 @layer base {
   html,
   body {
-    background-color: #0b1120;
+    background-color: #070b16;
     color: #f1f5f9;
     font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background-image:
+      radial-gradient(60rem 40rem at 110% -10%, rgba(45, 212, 191, 0.12), transparent 60%),
+      radial-gradient(50rem 35rem at -20% 10%, rgba(129, 140, 248, 0.14), transparent 60%),
+      radial-gradient(40rem 30rem at 50% 120%, rgba(244, 114, 182, 0.08), transparent 60%);
+    background-attachment: fixed;
+  }
+}
+
+@layer components {
+  /* A frosted card on the dark backdrop. */
+  .card {
+    @apply rounded-3xl border border-white/10 bg-white/[0.045] p-4 shadow-[0_8px_30px_rgba(0,0,0,0.35)] backdrop-blur-xl;
+  }
+  .card-title {
+    @apply text-[15px] font-semibold tracking-tight text-white;
+  }
+  .card-sub {
+    @apply text-xs text-slate-400;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 px-5 py-3 text-sm font-semibold text-emerald-950 shadow-lg shadow-emerald-500/20 transition active:scale-[0.98] disabled:opacity-50 disabled:shadow-none;
+  }
+  .btn-accent {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-indigo-500 to-sky-400 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition active:scale-[0.98] disabled:opacity-50 disabled:shadow-none;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm font-medium text-slate-100 transition hover:bg-white/10 active:scale-[0.98] disabled:opacity-50;
+  }
+  .btn-small {
+    @apply inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition hover:bg-white/10 active:scale-[0.97] disabled:opacity-50;
+  }
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition active:scale-[0.97];
+  }
+  .chip-on {
+    @apply border-transparent bg-white text-slate-900 shadow;
+  }
+  .field {
+    @apply w-full rounded-2xl border border-white/10 bg-black/30 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-teal-400/70 focus:outline-none focus:ring-2 focus:ring-teal-400/20;
+  }
+  .segmented {
+    @apply inline-flex rounded-2xl border border-white/10 bg-black/30 p-1 text-xs;
+  }
+  .segment {
+    @apply rounded-xl px-3 py-1.5 font-medium text-slate-400 transition;
+  }
+  .segment-on {
+    @apply bg-white text-slate-900 shadow;
+  }
+  .notice {
+    @apply rounded-2xl border px-3.5 py-2.5 text-xs;
+  }
+}
+
+@layer utilities {
+  .animate-rise {
+    animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .animate-pop {
+    animation: pop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.3) both;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-pop {
+    animation: none;
   }
 }

@@ -17,6 +17,8 @@ import type {
   ReminderInput,
   ChildProfile,
   ChildProfileInput,
+  ChildSummary,
+  ProposedUnit,
   CommitDoseRequest,
   CommitDoseResponse,
   ConflictResponse,
@@ -478,6 +480,15 @@ function knownComposition(
   };
 }
 
+function ingredientsMgFor(item: CabinetItem, amount: number): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const ing of item.ingredients) {
+    const perUnit = ing.mgPerTablet ?? ing.mgPerMl ?? 0;
+    if (perUnit > 0) out[ing.name] = Number((perUnit * amount).toFixed(4));
+  }
+  return out;
+}
+
 function cappedX100(doseMg: number, weightKg: number, capMgPerKg: number, adultMaxMg: number): number {
   if (doseMg <= 0) return 0;
   return Math.ceil(Math.max((doseMg * 100) / weightKg, (doseMg * 100 * capMgPerKg) / adultMaxMg));
@@ -829,6 +840,37 @@ export class LocalMatraGateSimulator {
     return { ok: true, data: this.cabinetResponse(familyId, added) };
   }
 
+  async listChildren(familyId: string): Promise<ChildSummary[]> {
+    return [...this.children.values()]
+      .filter((c) => c.familyId === familyId && c.profileSet)
+      .map((c) => ({ childId: c.childId, name: c.name, ageMonths: c.ageMonths, weightKg: c.weightKg, profileSet: true }))
+      .sort((a, b) => a.childId.localeCompare(b.childId));
+  }
+
+  private plannedDose(r: Reminder, cabinet: CabinetItem[]): DoseRecord | null {
+    let mg = r.ingredientsMg;
+    if (!mg) {
+      const item = cabinet.find((i) => i.productId === r.cabinetProductId);
+      if (!item) return null;
+      mg = ingredientsMgFor(item, r.proposedAmount);
+    }
+    return {
+      doseId: `planned-${r.reminderId}`,
+      timestamp: r.dueAt,
+      productId: r.cabinetProductId ?? "planned",
+      displayName: r.displayName,
+      proposedAmount: r.proposedAmount,
+      proposedUnit: r.proposedUnit,
+      caregiverId: r.createdBy,
+      ingredientsMg: mg,
+    };
+  }
+
+  private checkRequest(familyId: string, childId: string, caregiverId: string, cabinetProductId: string, amount: number, unit: ProposedUnit): EvaluateRequest {
+    return { familyId, childId, caregiverId, cabinetProductId, proposedAmount: amount, proposedUnit: unit, language: "en" };
+  }
+
+  /** A reminder is a checked dose: the planned dose is checked for its due time when it is set. */
   async createReminder(familyId: string, childId: string, input: ReminderInput): Promise<SimResult<Reminder>> {
     this.seedDefaults(familyId, childId);
     const key = this.childKey(familyId, childId);
@@ -838,21 +880,70 @@ export class LocalMatraGateSimulator {
       return fail(400, "INVALID_DUE_AT", "A reminder must be due within the next 48 hours");
     }
     if (!(input.proposedAmount > 0)) return fail(400, "INVALID_AMOUNT", "Amount must be greater than 0");
+    if (!input.cabinetProductId) return fail(400, "MEDICINE_REQUIRED", "Choose a saved medicine for the reminder");
+    const cabinet = this.cabinets.get(familyId) ?? [];
+    const item = cabinet.find((i) => i.productId === input.cabinetProductId);
+    if (!item) return fail(404, "NOT_FOUND", "That medicine is not in this family's cabinet");
+    if (!this.children.get(key)?.profileSet) return fail(400, "PROFILE_NOT_SET", "Add the child's age and weight first");
 
-    let displayName = input.displayName ?? "Next dose";
-    if (input.cabinetProductId) {
-      const item = (this.cabinets.get(familyId) ?? []).find((i) => i.productId === input.cabinetProductId);
-      if (!item) return fail(404, "NOT_FOUND", "That medicine is not in this family's cabinet");
-      displayName = item.displayName;
+    const pending = (this.reminders.get(key) ?? []).filter((r) => r.status === "pending" && r.dueEpochSec * 1000 >= nowMs);
+    const planned = new Map(pending.map((r) => [r.reminderId, this.plannedDose(r, cabinet)]));
+    const before = pending
+      .filter((r) => r.dueEpochSec * 1000 <= dueMs)
+      .map((r) => planned.get(r.reminderId))
+      .filter((d): d is DoseRecord => d !== null && d !== undefined);
+    const res = await this.evaluateAt(
+      this.checkRequest(familyId, childId, input.createdBy, item.productId, input.proposedAmount, input.proposedUnit),
+      dueMs,
+      before,
+      false
+    );
+    if (!res.ok) return res;
+    if (res.data.verdict !== "ALLOW") {
+      const reasonCodes = res.data.reasonCodes;
       const ledger = await this.getChildLedger(familyId, childId);
-      let earliest = 0;
-      for (const ing of item.ingredients) {
-        const next = ledger.nextEligibleAt[ing.name];
-        if (next) earliest = Math.max(earliest, Date.parse(next));
-      }
+      const eligible = this.nextEligibleAt([...ledger.doses, ...before], ledger.child.ageMonths);
+      const earliest = Math.max(0, ...item.ingredients.map((i) => (eligible[i.name] ? Date.parse(eligible[i.name]!) : 0)));
       if (earliest > dueMs) {
         return fail(400, "TOO_EARLY", "That is sooner than the minimum gap since the last dose.", {
           earliestAt: new Date(earliest).toISOString(),
+          reasonCodes,
+        });
+      }
+      return fail(400, "REMINDER_NOT_SAFE", "That dose would not be safe at that time.", { reasonCodes });
+    }
+    const newMg = ingredientsMgFor(item, input.proposedAmount);
+    const newDose: DoseRecord = {
+      doseId: "planned-new",
+      timestamp: new Date(dueMs).toISOString(),
+      productId: item.productId,
+      displayName: item.displayName,
+      proposedAmount: input.proposedAmount,
+      proposedUnit: input.proposedUnit,
+      caregiverId: input.createdBy,
+      ingredientsMg: newMg,
+    };
+    for (const later of pending.slice().sort((a, b) => a.dueEpochSec - b.dueEpochSec)) {
+      const laterMs = later.dueEpochSec * 1000;
+      const laterItem = cabinet.find((i) => i.productId === later.cabinetProductId);
+      if (laterMs <= dueMs || laterMs - dueMs >= 86400 * 1000 || !laterItem) continue;
+      const prior = [
+        newDose,
+        ...pending
+          .filter((r) => r.reminderId !== later.reminderId && r.dueEpochSec * 1000 <= laterMs)
+          .map((r) => planned.get(r.reminderId))
+          .filter((d): d is DoseRecord => d !== null && d !== undefined),
+      ];
+      const check = await this.evaluateAt(
+        this.checkRequest(familyId, childId, input.createdBy, laterItem.productId, later.proposedAmount, later.proposedUnit),
+        laterMs,
+        prior,
+        false
+      );
+      if (check.ok && check.data.verdict !== "ALLOW") {
+        return fail(400, "REMINDER_CLASH", "This would make a later reminder unsafe.", {
+          reasonCodes: check.data.reasonCodes,
+          clashWith: { displayName: later.displayName, dueAt: later.dueAt },
         });
       }
     }
@@ -860,20 +951,21 @@ export class LocalMatraGateSimulator {
       reminderId: `rem_${Math.random().toString(16).slice(2, 10)}`,
       dueAt: new Date(dueMs).toISOString(),
       dueEpochSec: Math.floor(dueMs / 1000),
-      displayName,
+      displayName: item.displayName,
       proposedAmount: input.proposedAmount,
       proposedUnit: input.proposedUnit,
       createdBy: input.createdBy,
       createdAt: new Date(nowMs).toISOString(),
       status: "pending",
-      ...(input.cabinetProductId ? { cabinetProductId: input.cabinetProductId } : {}),
+      cabinetProductId: item.productId,
+      ingredientsMg: newMg,
       ...(input.note ? { note: input.note } : {}),
     };
     this.reminders.set(key, [...(this.reminders.get(key) ?? []), reminder]);
     return { ok: true, data: { ...reminder } };
   }
 
-  /** "Given" must point at a dose that passed the check and was logged; "Not given" just closes it. */
+  /** "Given" logs the planned dose (after a last look at the ledger); "Not given" just closes it. */
   async resolveReminder(
     familyId: string,
     childId: string,
@@ -889,12 +981,42 @@ export class LocalMatraGateSimulator {
         reminder: { ...reminder },
       });
     }
-    if (input.status === "given") {
+    if (input.status === "given" && input.doseId) {
       const logged = (this.doses.get(key) ?? []).some((d) => d.doseId === input.doseId);
       if (!logged) {
         return fail(400, "DOSE_NOT_LOGGED", "Run the safety check and log the dose before marking it given.");
       }
       reminder.doseId = input.doseId;
+    } else if (input.status === "given") {
+      const cabinet = this.cabinets.get(familyId) ?? [];
+      const item = cabinet.find((i) => i.productId === reminder.cabinetProductId);
+      if (!item) return fail(409, "MEDICINE_REMOVED", "This medicine is no longer saved");
+      const check = await this.evaluateAt(
+        this.checkRequest(familyId, childId, input.caregiverId, item.productId, reminder.proposedAmount, reminder.proposedUnit),
+        Date.now(),
+        [],
+        true
+      );
+      if (!check.ok) return check;
+      if (check.data.verdict !== "ALLOW" || !check.data.evalToken) {
+        const ledger = await this.getChildLedger(familyId, childId);
+        const eligible = this.nextEligibleAt(ledger.doses, ledger.child.ageMonths);
+        const earliest = Math.max(0, ...item.ingredients.map((i) => (eligible[i.name] ? Date.parse(eligible[i.name]!) : 0)));
+        return fail(409, "NOT_SAFE_NOW", "Something changed since the reminder was set. Don't give this dose now.", {
+          reasonCodes: check.data.reasonCodes,
+          ...(earliest > Date.now() ? { earliestAt: new Date(earliest).toISOString() } : {}),
+        });
+      }
+      const committed = await this.commitDose({
+        familyId,
+        childId,
+        caregiverId: input.caregiverId,
+        evalToken: check.data.evalToken,
+        expectedVersion: check.data.expectedVersion,
+        idempotencyKey: `reminder-${familyId}-${reminderId}`,
+      });
+      if (!committed.ok) return fail(committed.status, committed.error.code, committed.error.message);
+      reminder.doseId = committed.data.doseId;
     }
     reminder.status = input.status;
     reminder.resolvedBy = input.caregiverId;
@@ -903,8 +1025,32 @@ export class LocalMatraGateSimulator {
   }
 
   async evaluateDose(req: EvaluateRequest): Promise<SimResult<EvaluateResponse>> {
+    return this.evaluateAt(req, Date.now(), [], true);
+  }
+
+  /**
+   * The dose check at a chosen time. `planned` are doses not yet given (pending reminders);
+   * only doses at or before `atMs` and within the 24 h before it count.
+   */
+  private async evaluateAt(
+    req: EvaluateRequest,
+    atMs: number,
+    planned: DoseRecord[],
+    checkDuplicate: boolean
+  ): Promise<SimResult<EvaluateResponse>> {
     this.seedDefaults(req.familyId, req.childId);
-    const ledger = await this.getChildLedger(req.familyId, req.childId);
+    const fullLedger = await this.getChildLedger(req.familyId, req.childId);
+    const timeline = [...fullLedger.doses, ...planned]
+      .filter((d) => {
+        const t = Date.parse(d.timestamp);
+        return t <= atMs && t >= atMs - 86400 * 1000;
+      })
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    const rollingAt: Record<string, number> = {};
+    for (const d of timeline) {
+      for (const [k, v] of Object.entries(d.ingredientsMg)) rollingAt[k] = (rollingAt[k] ?? 0) + v;
+    }
+    const ledger = { ...fullLedger, doses: timeline, rolling24hMg: rollingAt };
     const child = ledger.child;
     const expectedVersion = ledger.stateVersion;
     const cabinet = this.cabinets.get(req.familyId) ?? [];
@@ -1003,7 +1149,7 @@ export class LocalMatraGateSimulator {
     const hoursSince = (name: string): number | null => {
       const last = ledger.doses.find((d) => (d.ingredientsMg[name] ?? 0) > 0);
       if (!last) return null;
-      const elapsedSec = Math.max(0, (Date.now() - Date.parse(last.timestamp)) / 1000);
+      const elapsedSec = Math.max(0, (atMs - Date.parse(last.timestamp)) / 1000);
       return Math.floor((elapsedSec * 10) / 3600);
     };
     const pcmHoursX10 = hoursSince("paracetamol");
@@ -1043,7 +1189,7 @@ export class LocalMatraGateSimulator {
 
     const isSplitTablet = req.proposedUnit === "tablet" && Math.abs(req.proposedAmount % 1) > 1e-6;
     const duplicateWindow =
-      ledger.doses.length > 0 && Date.now() - Date.parse(ledger.doses[0].timestamp) < 60_000;
+      checkDuplicate && ledger.doses.length > 0 && atMs - Date.parse(ledger.doses[0].timestamp) < 60_000;
 
     const cedarContext: DoseCheckContext = {
       label_verified: extraction.labelVerified,
@@ -1210,6 +1356,18 @@ export class LocalMatraGateSimulator {
         expectedVersion,
         identificationCandidates,
         cabinetOffer,
+        reminderSource:
+          extraction.identificationSource === "cabinet" && req.cabinetProductId
+            ? { cabinetProductId: req.cabinetProductId }
+            : cabinetOffer
+              ? { cabinetToken: cabinetOffer.cabinetToken }
+              : extraction.identificationSource === "parent_confirmed" && req.confirmedProductId
+                ? cabinetIds.has(req.confirmedProductId)
+                  ? { cabinetProductId: req.confirmedProductId }
+                  : { catalogProductId: req.confirmedProductId }
+                : extraction.labelVerified && extraction.productId && cabinetIds.has(extraction.productId)
+                  ? { cabinetProductId: extraction.productId }
+                  : null,
         disclaimer: SAFETY_DISCLAIMER,
         awsProof: {
           region: "ap-south-1",

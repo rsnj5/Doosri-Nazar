@@ -481,3 +481,31 @@ def test_losing_race_does_not_lower_stock(client) -> None:
     with pytest.raises(CaregiverRaceConflictError):
         client.commit_dose("fam-r", "kid", "Dad", 0, "idem-r2", _sample_dose("d2", cabinetProductId="calpol_paediatric_syrup_120"), now_epoch_sec=1_800_000_005)
     assert _remaining(client, "fam-r") == 55.0
+
+
+def test_children_list_and_reminder_planned_amounts(client) -> None:
+    client.upsert_child_profile("fam-kids", "child-1", name="Asha", age_months=60, weight_kg=18.0)
+    client.upsert_child_profile("fam-kids", "child-b2", name="Kabir", age_months=20, weight_kg=11.5)
+    client.upsert_child_profile("fam-other", "child-1", name="Zoe", age_months=30, weight_kg=13.0)
+    kids = client.list_children("fam-kids")
+    assert [(k["childId"], k["name"], k["profileSet"]) for k in kids] == [
+        ("child-1", "Asha", True),
+        ("child-b2", "Kabir", True),
+    ]
+    rem = client.create_reminder(
+        "fam-kids",
+        "child-b2",
+        {
+            "dueEpochSec": 1_766_010_000,
+            "displayName": "Calpol",
+            "proposedAmount": 5.0,
+            "proposedUnit": "ml",
+            "createdBy": "Mom",
+            "cabinetProductId": "calpol",
+            "ingredientsMg": {"paracetamol": 120.0},
+        },
+        now_epoch_sec=1_766_000_000,
+    )
+    assert rem["ingredientsMg"] == {"paracetamol": 120.0}
+    led = client.get_child_ledger("fam-kids", "child-b2", now_epoch_sec=1_766_000_000)
+    assert led["reminders"][0]["ingredientsMg"] == {"paracetamol": 120.0}

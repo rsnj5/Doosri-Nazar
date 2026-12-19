@@ -536,6 +536,10 @@ export class MatraGateStack extends cdk.Stack {
         methods: [apigwv2.HttpMethod.DELETE],
       },
       {
+        path: '/v1/families/{familyId}/children',
+        methods: [apigwv2.HttpMethod.GET],
+      },
+      {
         path: '/v1/families/{familyId}/children/{childId}',
         methods: [apigwv2.HttpMethod.PUT],
       },

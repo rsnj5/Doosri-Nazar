@@ -47,12 +47,15 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Any:
     client = deps.InMemoryLedgerClient(min_lock_seconds=60)
     client.add_family_member(FAM, "mom-sub")
     client.add_family_member(FAM, "dad-sub")
+    client.upsert_child_profile(FAM, CHILD, name="Asha", age_months=60, weight_kg=18.0)
+    client.add_cabinet_item(FAM, handler._cabinet_item_from_catalog(
+        deps.lookup_catalog_product("", "calpol_paediatric_syrup_120"), added_by="Mom"))
     return client
 
 
 def _reminder_body(offset: int = 6 * 3600) -> dict[str, Any]:
     return {
-        "displayName": "Calpol 250",
+        "cabinetProductId": "calpol_paediatric_syrup_120",
         "proposedAmount": 5,
         "proposedUnit": "ml",
         "createdBy": "Mom",

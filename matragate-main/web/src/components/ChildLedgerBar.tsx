@@ -1,15 +1,41 @@
 import { useState, type FormEvent } from "react";
-import { Baby, Clock, Edit3 } from "lucide-react";
+import { Clock, Edit3, Plus } from "lucide-react";
 import { formatAge } from "../friendly";
-import type { ChildProfileInput, LedgerResponse } from "../types";
+import type { ChildProfileInput, ChildSummary, LedgerResponse } from "../types";
 
 interface ChildLedgerBarProps {
+  /** Every child in the family with a saved profile. */
+  kids: ChildSummary[];
+  selectedChildId: string;
+  /** The selected child's ledger. */
   ledger: LedgerResponse | null;
-  onUpdateProfile: (input: ChildProfileInput) => Promise<void>;
+  onSelect: (childId: string) => void;
+  /** Saves the selected child (childId) or a new child (null). */
+  onSaveChild: (childId: string | null, input: ChildProfileInput) => Promise<void>;
 }
 
-const inputClass =
-  "w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none";
+const AVATAR = [
+  "from-pink-400 to-rose-500",
+  "from-sky-400 to-indigo-500",
+  "from-amber-300 to-orange-500",
+  "from-emerald-300 to-teal-500",
+  "from-violet-400 to-fuchsia-500",
+];
+
+export function avatarGradient(index: number): string {
+  return AVATAR[index % AVATAR.length];
+}
+
+function Avatar({ name, index, size = "h-10 w-10 text-base" }: { name: string; index: number; size?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${avatarGradient(index)} ${size} font-bold text-white shadow-lg`}
+    >
+      {(name.trim()[0] ?? "?").toUpperCase()}
+    </span>
+  );
+}
 
 function ChildForm({
   initial,
@@ -51,35 +77,35 @@ function ChildForm({
 
   return (
     <form onSubmit={submit} className="space-y-3" aria-label="Child details">
-      <h2 className="text-sm font-semibold text-slate-100">{title}</h2>
-      <p className="text-xs text-slate-400">
+      <h2 className="card-title">{title}</h2>
+      <p className="card-sub">
         Doses are checked against your child's age and weight, so keep these up to date.
       </p>
       <label className="block text-xs text-slate-400">
         Name
-        <input aria-label="Child Name" className={`${inputClass} mt-1`} value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Child Name" className="field mt-1" value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       <div className="grid grid-cols-3 gap-2">
         <label className="block text-xs text-slate-400">
           Age (years)
-          <input aria-label="Age in years" className={`${inputClass} mt-1`} type="number" min={0} max={18} inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value)} />
+          <input aria-label="Age in years" className="field mt-1" type="number" min={0} max={18} inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value)} />
         </label>
         <label className="block text-xs text-slate-400">
           + months
-          <input aria-label="Age months" className={`${inputClass} mt-1`} type="number" min={0} max={11} inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} />
+          <input aria-label="Age months" className="field mt-1" type="number" min={0} max={11} inputMode="numeric" value={months} onChange={(e) => setMonths(e.target.value)} />
         </label>
         <label className="block text-xs text-slate-400">
           Weight (kg)
-          <input aria-label="Weight in kg" className={`${inputClass} mt-1`} type="number" step="0.1" min={2} max={80} inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} />
+          <input aria-label="Weight in kg" className="field mt-1" type="number" step="0.1" min={2} max={80} inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} />
         </label>
       </div>
       {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       <div className="flex gap-2">
-        <button type="submit" disabled={saving} className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white">
+        <button type="submit" disabled={saving} className="btn-primary flex-1">
           {saving ? "Saving..." : "Save"}
         </button>
         {onCancel && (
-          <button type="button" onClick={onCancel} className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-200">
+          <button type="button" onClick={onCancel} className="btn-ghost">
             Cancel
           </button>
         )}
@@ -92,27 +118,33 @@ function timeOf(iso: string): string {
   return new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 }
 
-export function ChildLedgerBar({ ledger, onUpdateProfile }: ChildLedgerBarProps) {
+/** The family's children (switch between them, add one) and the selected child's last 24 hours. */
+export function ChildLedgerBar({ kids, selectedChildId, ledger, onSelect, onSaveChild }: ChildLedgerBarProps) {
+  const [mode, setMode] = useState<"view" | "edit" | "add">("view");
   const child = ledger?.child;
-  const [editing, setEditing] = useState(false);
-
-  const sectionClass = "rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-lg";
+  const selectedIndex = Math.max(0, kids.findIndex((k) => k.childId === selectedChildId));
 
   if (!ledger || !child) {
-    return <section className={sectionClass}><p className="text-sm text-slate-400">Loading...</p></section>;
+    return (
+      <section className="card">
+        <div className="h-10 w-40 animate-pulse rounded-2xl bg-white/10" />
+      </section>
+    );
   }
 
-  if (child.profileSet === false || editing) {
+  const firstChild = kids.length === 0 && child.profileSet === false;
+  if (firstChild || mode !== "view") {
+    const adding = mode === "add";
     return (
-      <section aria-label="Your child" className={sectionClass}>
+      <section aria-label="Your child" className="card animate-rise">
         <ChildForm
-          title={child.profileSet === false ? "First, tell us about your child" : "Edit your child's details"}
-          initial={child.profileSet === false ? undefined : child}
+          title={firstChild ? "First, tell us about your child" : adding ? "Add a child" : `Edit ${child.name}'s details`}
+          initial={firstChild || adding ? undefined : child}
           onSave={async (input) => {
-            await onUpdateProfile(input);
-            setEditing(false);
+            await onSaveChild(adding ? null : child.childId, input);
+            setMode("view");
           }}
-          onCancel={child.profileSet === false ? undefined : () => setEditing(false)}
+          onCancel={firstChild ? undefined : () => setMode("view")}
         />
       </section>
     );
@@ -122,24 +154,47 @@ export function ChildLedgerBar({ ledger, onUpdateProfile }: ChildLedgerBarProps)
   const pct = Math.min(100, Math.round((pcmPerKg / 60) * 100));
 
   return (
-    <section aria-label="Your child" className={`${sectionClass} space-y-3`}>
+    <section aria-label="Your child" className="card space-y-4">
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Children">
+        {kids.map((k, i) => {
+          const on = k.childId === selectedChildId;
+          return (
+            <button
+              key={k.childId}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => onSelect(k.childId)}
+              className={`flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-sm font-medium transition ${
+                on ? "border-white/30 bg-white/15 text-white" : "border-white/10 bg-white/5 text-slate-300"
+              }`}
+            >
+              <Avatar name={k.name} index={i} size="h-7 w-7 text-xs" />
+              {k.name}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMode("add")}
+          className="flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/20 px-3.5 py-1 text-sm text-slate-300 hover:bg-white/5"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Add child
+        </button>
+      </div>
+
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800 border border-slate-700 text-sky-400">
-            <Baby className="h-5 w-5" aria-hidden="true" />
-          </div>
+          <Avatar name={child.name} index={selectedIndex} size="h-12 w-12 text-lg" />
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">{child.name}</h2>
+            <h2 className="text-lg font-semibold tracking-tight text-white">{child.name}</h2>
             <p className="text-xs text-slate-400">
               {formatAge(child.ageMonths)} · {child.weightKg} kg
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-800"
-        >
+        <button type="button" onClick={() => setMode("edit")} className="btn-small">
           <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
           Edit
         </button>
@@ -147,20 +202,22 @@ export function ChildLedgerBar({ ledger, onUpdateProfile }: ChildLedgerBarProps)
 
       {pcmPerKg > 0 && (
         <div>
-          <div className="flex items-center justify-between text-xs mb-1">
+          <div className="flex items-center justify-between text-xs mb-1.5">
             <span className="text-slate-400">Paracetamol in the last 24 hours</span>
             <span className="text-slate-200">{pct}% of the daily limit</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
             <div
-              className={`h-full ${pct >= 85 ? "bg-red-500" : pct >= 60 ? "bg-amber-400" : "bg-emerald-500"}`}
+              className={`h-full rounded-full bg-gradient-to-r ${
+                pct >= 85 ? "from-rose-500 to-red-400" : pct >= 60 ? "from-amber-400 to-orange-400" : "from-emerald-400 to-teal-300"
+              }`}
               style={{ width: `${pct}%` }}
             />
           </div>
         </div>
       )}
 
-      <div className="border-t border-slate-800/80 pt-3">
+      <div className="border-t border-white/10 pt-3">
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-2">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           Given in the last 24 hours
@@ -168,8 +225,8 @@ export function ChildLedgerBar({ ledger, onUpdateProfile }: ChildLedgerBarProps)
         {ledger.doses.length > 0 ? (
           <ul className="space-y-1.5">
             {ledger.doses.slice(0, 6).map((dose) => (
-              <li key={dose.doseId} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
-                <span className="text-slate-200">
+              <li key={dose.doseId} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/20 px-3 py-2 text-xs">
+                <span className="text-slate-100">
                   <strong>{dose.displayName}</strong> · {dose.proposedAmount} {dose.proposedUnit === "tablet" ? "tablet" : "ml"}
                 </span>
                 <span className="text-slate-400">

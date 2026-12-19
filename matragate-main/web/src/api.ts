@@ -10,6 +10,7 @@ import type {
   ReminderInput,
   ChildProfile,
   ChildProfileInput,
+  ChildSummary,
   CommitDoseRequest,
   CommitDoseResponse,
   ConflictResponse,
@@ -93,6 +94,14 @@ export async function upsertChildProfile(
     `/v1/families/${encodeURIComponent(familyId)}/children/${encodeURIComponent(childId)}`,
     { method: "PUT", body: JSON.stringify(input) }
   );
+}
+
+export async function listChildren(familyId: string): Promise<ChildSummary[]> {
+  if (!IS_LIVE_AWS) return localSimulator.listChildren(familyId);
+  const res = await fetchJson<{ children: ChildSummary[] }>(
+    `/v1/families/${encodeURIComponent(familyId)}/children`
+  );
+  return res.children;
 }
 
 export async function getChildLedger(
