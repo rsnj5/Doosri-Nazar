@@ -73,6 +73,8 @@ Run the full closed-loop verifier across all 5 stages (Spec Parity, Python + Mot
 ./scripts/verify.sh
 ```
 
+Step-by-step first deploy from Windows, including AWS account setup: [`docs/DEPLOY.md`](docs/DEPLOY.md).
+
 Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
 
 ```bash
