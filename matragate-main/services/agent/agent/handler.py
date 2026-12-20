@@ -1535,7 +1535,11 @@ def _handle_save_push_subscription(
         return _error_response(503, "PUSH_UNAVAILABLE", "Phone notifications are not available right now.")
     try:
         saved = ledger_client.save_push_subscription(
-            family_id, user["userId"], body.get("subscription"), now_epoch_sec=now_epoch_sec
+            family_id,
+            user["userId"],
+            body.get("subscription"),
+            now_epoch_sec=now_epoch_sec,
+            language="hi" if body.get("language") == "hi" else "en",
         )
     except ValueError as exc:
         return _error_response(400, "INVALID_SUBSCRIPTION", str(exc))

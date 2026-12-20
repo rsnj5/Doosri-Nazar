@@ -34,6 +34,22 @@ export class AuthError extends Error {
   }
 }
 
+/** Hindi text for each sign-in error code (English text is the error's message). */
+export const AUTH_ERROR_HI: Record<string, string> = {
+  NotAuthorizedException: "ईमेल या पासवर्ड गलत है।",
+  UserNotConfirmedException: "साइन अप पूरा करने के लिए ईमेल पर आया कोड डालें।",
+  UsernameExistsException: "इस ईमेल से खाता पहले से है। साइन इन करें।",
+  CodeMismatchException: "कोड सही नहीं है। ईमेल देखें और फिर कोशिश करें।",
+  ExpiredCodeException: "कोड पुराना हो गया है। नया कोड मांगें।",
+  InvalidPasswordException: "कम से कम 10 अक्षर लें: बड़े और छोटे अक्षर, एक अंक और एक चिह्न।",
+  LimitExceededException: "बहुत बार कोशिश हुई। कुछ मिनट रुककर फिर कोशिश करें।",
+  NoTokens: "साइन इन पूरा नहीं हुआ। फिर कोशिश करें।",
+  GoogleSignInFailed: "Google से साइन इन पूरा नहीं हुआ। फिर कोशिश करें।",
+  GoogleOff: "इस ऐप के लिए Google साइन इन चालू नहीं है।",
+  GoogleCancelled: "Google साइन इन रद्द हो गया।",
+  GoogleStateMismatch: "Google से साइन इन पूरा नहीं हुआ। फिर कोशिश करें।",
+};
+
 const FRIENDLY: Record<string, string> = {
   NotAuthorizedException: "Wrong email or password.",
   UserNotConfirmedException: "Enter the code we emailed you to finish signing up.",

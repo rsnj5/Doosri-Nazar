@@ -81,31 +81,39 @@ def cancel_reminder_push(reminder_id: str, *, client: Any = None) -> None:
         logger.info("Reminder schedule already gone or not deletable: %s", reminder_id)
 
 
-def reminder_message(reminder: dict[str, Any]) -> dict[str, Any]:
-    amount = reminder.get("proposedAmount")
-    unit = reminder.get("proposedUnit")
-    amount_text = f"{amount:g} {unit}" if isinstance(amount, (int, float)) and unit else ""
-    body = f"{reminder.get('displayName', 'Medicine')} {amount_text}".strip()
-    return {
-        "title": "Next dose reminder",
-        "body": f"{body} is due. Open MatraGate: it checks the dose again before you log it.",
-        "tag": f"reminder-{reminder['reminderId']}",
-        "url": "/",
-    }
+def _amount_text(amount: Any, unit: Any, language: str) -> str:
+    if not isinstance(amount, (int, float)) or not unit:
+        return ""
+    if language == "hi":
+        return f"{amount:g} गोली" if unit == "tablet" else f"{amount:g} मि.ली."
+    if unit == "tablet":
+        return f"{amount:g} tablet" if amount == 1 else f"{amount:g} tablets"
+    return f"{amount:g} ml"
 
 
-def dose_logged_message(dose: dict[str, Any]) -> dict[str, Any]:
-    amount = dose.get("proposedAmount")
-    unit = dose.get("proposedUnit")
-    amount_text = f"{amount:g} {unit}" if isinstance(amount, (int, float)) and unit else ""
-    who = str(dose.get("caregiverId") or "Your partner")
-    what = f"{dose.get('displayName', 'a medicine')} {amount_text}".strip()
-    return {
-        "title": "Dose logged",
-        "body": f"{who} just logged {what}. Check MatraGate before giving any other medicine.",
-        "tag": f"dose-{dose['doseId']}",
-        "url": "/",
-    }
+def reminder_message(reminder: dict[str, Any], language: str = "en") -> dict[str, Any]:
+    amount_text = _amount_text(reminder.get("proposedAmount"), reminder.get("proposedUnit"), language)
+    if language == "hi":
+        what = f"{reminder.get('displayName', 'दवा')} {amount_text}".strip()
+        title, body = "अगली खुराक का समय", f"{what} देने का समय है। देने से पहले ऐप खोलें।"
+    else:
+        what = f"{reminder.get('displayName', 'Medicine')} {amount_text}".strip()
+        title, body = "Next dose reminder", f"{what} is due. Open Doosri Nazar before you give it."
+    return {"title": title, "body": body, "tag": f"reminder-{reminder['reminderId']}", "url": "/"}
+
+
+def dose_logged_message(dose: dict[str, Any], language: str = "en") -> dict[str, Any]:
+    amount_text = _amount_text(dose.get("proposedAmount"), dose.get("proposedUnit"), language)
+    caregiver = str(dose.get("caregiverId") or "")
+    if language == "hi":
+        who = {"Mom": "माँ", "Dad": "पापा"}.get(caregiver, caregiver or "आपके साथी")
+        what = f"{dose.get('displayName', 'एक दवा')} {amount_text}".strip()
+        title, body = "खुराक दर्ज हुई", f"{who} ने अभी {what} दर्ज की। कोई और दवा देने से पहले दूसरी नज़र में देखें।"
+    else:
+        who = caregiver or "Your partner"
+        what = f"{dose.get('displayName', 'a medicine')} {amount_text}".strip()
+        title, body = "Dose logged", f"{who} just logged {what}. Check Doosri Nazar before giving any other medicine."
+    return {"title": title, "body": body, "tag": f"dose-{dose['doseId']}", "url": "/"}
 
 
 def notify_dose_logged(
@@ -179,17 +187,18 @@ def webpush_sender(private_key: str, subject: str) -> Callable[[dict[str, Any], 
 def _send_to(
     ledger_client: Any,
     family_id: str,
-    message: dict[str, Any],
+    message: Callable[[str], dict[str, Any]],
     send: Callable[[dict[str, Any], dict[str, Any]], None],
     *,
     skip_user_id: str | None = None,
 ) -> dict[str, Any]:
+    """Sends to every subscribed phone, each in the language that phone chose."""
     sent = failed = removed = 0
     for sub in ledger_client.list_push_subscriptions(family_id):
         if skip_user_id and sub.get("userId") == skip_user_id:
             continue
         try:
-            send(sub, message)
+            send(sub, message("hi" if sub.get("language") == "hi" else "en"))
             sent += 1
         except PushGone:
             ledger_client.delete_push_subscription(family_id, sub["subscriptionId"])
@@ -217,7 +226,9 @@ def deliver_dose_logged(
     dose = next((d for d in ledger.get("doses") or [] if d.get("doseId") == dose_id), None)
     if dose is None:
         return {"sent": 0, "skipped": "NOT_FOUND"}
-    return _send_to(ledger_client, family_id, dose_logged_message(dose), send, skip_user_id=by_user_id)
+    return _send_to(
+        ledger_client, family_id, lambda lang: dose_logged_message(dose, lang), send, skip_user_id=by_user_id
+    )
 
 
 def deliver_reminder(
@@ -232,7 +243,7 @@ def deliver_reminder(
         return {"sent": 0, "skipped": "NOT_FOUND"}
     if reminder.get("status") != "pending":
         return {"sent": 0, "skipped": "ALREADY_RESOLVED"}
-    return _send_to(ledger_client, family_id, reminder_message(reminder), send)
+    return _send_to(ledger_client, family_id, lambda lang: reminder_message(reminder, lang), send)
 
 
 def sender_handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:

@@ -1,7 +1,11 @@
 import { LogIn, Users } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { acceptInvite, createFamily, getMe, type MeResponse } from "../api";
+import { ApiCommitError, acceptInvite, createFamily, getMe, type MeResponse } from "../api";
+import { friendlyError } from "../friendly";
+import { APP_NAME, LanguageProvider, saveLanguage, storedLanguage, tr } from "../i18n";
+import type { LanguageCode } from "../types";
 import {
+  AUTH_ERROR_HI,
   AuthError,
   completeGoogleSignIn,
   confirmSignUp,
@@ -57,7 +61,15 @@ const buttonClass = "btn-accent w-full";
  * Live-AWS only: sign in, then make sure the parent belongs to a family (create one, or join
  * with the partner's one-time invite) before showing the app for that family.
  */
+function errorText(err: unknown, lang: LanguageCode): string {
+  if (err instanceof AuthError) return lang === "hi" ? (AUTH_ERROR_HI[err.code] ?? "साइन इन नहीं हो पाया। फिर कोशिश करें।") : err.message;
+  if (err instanceof ApiCommitError || err instanceof TypeError) return friendlyError(err, lang);
+  return tr(lang, "Something went wrong. Please try again.", "कुछ गड़बड़ हुई। फिर से कोशिश करें।");
+}
+
 export function AuthGate({ children }: { children: (familyId: string, onSignOut: () => void) => ReactNode }) {
+  const [lang, setLang] = useState<LanguageCode>(storedLanguage);
+  const t = (en: string, hi: string) => tr(lang, en, hi);
   const [signedIn, setSignedIn] = useState(isSignedIn());
   const [step, setStep] = useState<Step>("signIn");
   const [email, setEmail] = useState("");
@@ -75,7 +87,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     try {
       await fn();
     } catch (err) {
-      setMessage(err instanceof AuthError || err instanceof Error ? err.message : "Something went wrong.");
+      setMessage(errorText(err, storedLanguage()));
     } finally {
       setBusy(false);
     }
@@ -86,11 +98,15 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     if (pending) {
       try {
         const joined = await acceptInvite(pending);
-        setMessage("You joined your partner's family.");
+        setMessage(tr(storedLanguage(), "You joined your partner's family.", "आप अपने साथी के परिवार में जुड़ गए।"));
         clearInviteFromUrl();
         setFamilyId(joined.familyId);
       } catch (err) {
-        setMessage(err instanceof Error ? err.message : "That invite could not be used.");
+        setMessage(
+          err instanceof ApiCommitError
+            ? friendlyError(err, storedLanguage())
+            : tr(storedLanguage(), "That invite could not be used.", "यह आमंत्रण इस्तेमाल नहीं हो सका।")
+        );
         clearInviteFromUrl();
       }
     }
@@ -141,20 +157,37 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     void signOutEverywhere();
   };
 
-  if (signedIn && familyId) return <>{children(familyId, handleSignOut)}</>;
+  if (signedIn && familyId) return <LanguageProvider lang={lang}>{children(familyId, handleSignOut)}</LanguageProvider>;
 
   const card = (body: ReactNode) => (
     <div className="min-h-screen text-slate-100 flex items-center justify-center px-4">
       <section className="card animate-rise w-full max-w-sm p-6 space-y-3">
-        <div className="flex items-center gap-3 pb-1">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-indigo-500 text-sm font-black text-white shadow-lg">
-            MG
+        <div className="flex items-center justify-between gap-3 pb-1">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-indigo-500 text-sm font-black text-white shadow-lg">
+              {t("DN", "दन")}
+            </div>
+            <h1 className="text-xl font-bold tracking-tight">{APP_NAME[lang]}</h1>
           </div>
-          <h1 className="text-xl font-bold tracking-tight">MatraGate</h1>
+          <button
+            type="button"
+            className="btn-small"
+            aria-label={t("Change language", "भाषा बदलें")}
+            onClick={() => {
+              const next = lang === "en" ? "hi" : "en";
+              setLang(next);
+              saveLanguage(next);
+              setMessage(null);
+            }}
+          >
+            {lang === "en" ? "हिन्दी" : "English"}
+          </button>
         </div>
         <p className="text-xs text-slate-400">
-          Double-check your child's medicine doses with your partner. Not medical advice — when unsure, ask a doctor
-          or pharmacist.
+          {t(
+            "Double-check your child's medicine doses with your partner. Not medical advice — when unsure, ask a doctor or pharmacist.",
+            "अपने साथी के साथ बच्चे की दवा की खुराक दोबारा जांचें। यह डॉक्टरी सलाह नहीं है — शक हो तो डॉक्टर या फार्मासिस्ट से पूछें।"
+          )}
         </p>
         {body}
         {message && (
@@ -167,11 +200,12 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
   );
 
   if (signedIn) {
-    if (!me) return card(<p className="text-sm text-slate-300">Loading your family…</p>);
+    if (!me) return card(<p className="text-sm text-slate-300">{t("Loading your family…", "आपका परिवार खुल रहा है…")}</p>);
     return card(
       <div className="space-y-4">
         <p className="text-sm text-slate-300">
-          Signed in as <strong>{me.email}</strong>. Start your family, or join your partner's.
+          {t("Signed in as", "साइन इन:")} <strong>{me.email}</strong>.{" "}
+          {t("Start your family, or join your partner's.", "अपना परिवार शुरू करें, या अपने साथी के परिवार में जुड़ें।")}
         </p>
         <button
           type="button"
@@ -185,7 +219,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           }
         >
           <Users className="mr-1 inline h-4 w-4" aria-hidden="true" />
-          Start our family
+          {t("Start our family", "हमारा परिवार शुरू करें")}
         </button>
         <form
           className="space-y-2"
@@ -198,7 +232,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           }}
         >
           <label className="block text-xs text-slate-400">
-            Or type the invite code your partner sent you
+            {t("Or type the invite code your partner sent you", "या साथी का भेजा आमंत्रण कोड लिखें")}
             <input
               className={`${inputClass} mt-1 uppercase tracking-widest`}
               value={inviteCode}
@@ -208,11 +242,11 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
             />
           </label>
           <button type="submit" disabled={busy || inviteCode.trim().length < 6} className={buttonClass}>
-            Join family
+            {t("Join family", "परिवार में जुड़ें")}
           </button>
         </form>
         <button type="button" onClick={handleSignOut} className="text-xs text-slate-400 underline">
-          Log out
+          {t("Log out", "लॉग आउट")}
         </button>
       </div>
     );
@@ -231,13 +265,13 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
           });
         }}
       >
-        <p className="text-sm text-slate-300">We emailed a code to {email}.</p>
-        <input className={inputClass} value={code} onChange={(e) => setCode(e.target.value)} placeholder="Code" inputMode="numeric" autoComplete="one-time-code" />
+        <p className="text-sm text-slate-300">{t(`We emailed a code to ${email}.`, `हमने ${email} पर एक कोड भेजा है।`)}</p>
+        <input className={inputClass} value={code} onChange={(e) => setCode(e.target.value)} placeholder={t("Code", "कोड")} inputMode="numeric" autoComplete="one-time-code" />
         <button type="submit" disabled={busy} className={buttonClass}>
-          Confirm
+          {t("Confirm", "पक्का करें")}
         </button>
         <button type="button" className="text-xs text-slate-400 underline" onClick={() => void run(() => resendCode(email))}>
-          Send the code again
+          {t("Send the code again", "कोड फिर से भेजें")}
         </button>
       </form>
     );
@@ -267,7 +301,7 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
     >
       {inviteCode && (
         <p className="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
-          Your partner invited you. Sign in or create an account to join.
+          {t("Your partner invited you. Sign in or create an account to join.", "आपके साथी ने आपको बुलाया है। जुड़ने के लिए साइन इन करें या खाता बनाएँ।")}
         </p>
       )}
       {GOOGLE_ENABLED && (
@@ -279,31 +313,31 @@ export function AuthGate({ children }: { children: (familyId: string, onSignOut:
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-60 px-3 py-2 text-sm font-semibold text-slate-900"
           >
             <GoogleIcon />
-            Continue with Google
+            {t("Continue with Google", "Google से आगे बढ़ें")}
           </button>
           <div className="flex items-center gap-2 text-[11px] text-slate-500">
             <span className="h-px flex-1 bg-white/10" />
-            or use email
+            {t("or use email", "या ईमेल से")}
             <span className="h-px flex-1 bg-white/10" />
           </div>
         </>
       )}
-      <input className={inputClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" required />
+      <input className={inputClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t("Email", "ईमेल")} autoComplete="email" required />
       <input
         className={inputClass}
         type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
-        placeholder="Password"
+        placeholder={t("Password", "पासवर्ड")}
         autoComplete={isSignUp ? "new-password" : "current-password"}
         required
       />
       <button type="submit" disabled={busy} className={buttonClass}>
         <LogIn className="mr-1 inline h-4 w-4" aria-hidden="true" />
-        {isSignUp ? "Create account" : "Sign in"}
+        {isSignUp ? t("Create account", "खाता बनाएँ") : t("Sign in", "साइन इन करें")}
       </button>
       <button type="button" className="text-xs text-slate-400 underline" onClick={() => setStep(isSignUp ? "signIn" : "signUp")}>
-        {isSignUp ? "I already have an account" : "New here? Create an account"}
+        {isSignUp ? t("I already have an account", "मेरा खाता पहले से है") : t("New here? Create an account", "नए हैं? खाता बनाएँ")}
       </button>
     </form>
   );

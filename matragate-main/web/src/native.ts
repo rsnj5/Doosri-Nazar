@@ -5,6 +5,7 @@
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { TextToSpeech } from "@capacitor-community/text-to-speech";
+import { storedLanguage } from "./i18n";
 import type { LanguageCode } from "./types";
 
 export function isNativeApp(): boolean {
@@ -126,7 +127,7 @@ export interface ReminderAlert {
 export type AlertState = "on" | "blocked" | "unsupported";
 
 const CHANNEL_ID = "dose-reminders";
-let channelReady = false;
+let channelReady: "en" | "hi" | null = null;
 
 /** A stable positive 31-bit number for a reminder ID (Android notification IDs are ints). */
 export function alertId(reminderId: string): number {
@@ -152,16 +153,17 @@ export async function alertPermission(ask: boolean): Promise<AlertState> {
 export async function syncReminderAlerts(alerts: ReminderAlert[]): Promise<AlertState> {
   const state = await alertPermission(false);
   if (state !== "on") return state;
-  if (!channelReady) {
+  const hi = storedLanguage() === "hi";
+  if (channelReady !== (hi ? "hi" : "en")) {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
-      name: "Dose reminders",
-      description: "When a medicine dose you planned is due",
+      name: hi ? "खुराक रिमाइंडर" : "Dose reminders",
+      description: hi ? "जब आपकी तय की गई दवा की खुराक का समय हो" : "When a medicine dose you planned is due",
       importance: 5,
       visibility: 1,
       vibration: true,
     }).catch(() => undefined);
-    channelReady = true;
+    channelReady = hi ? "hi" : "en";
   }
   const now = Date.now();
   const wanted = new Map(alerts.filter((a) => a.dueMs > now).map((a) => [alertId(a.reminderId), a]));

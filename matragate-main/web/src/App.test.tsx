@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import App, { resolveFamilyAndChild } from "./App";
 import { localSimulator } from "./simulator";
 
-describe("MatraGate app", () => {
+describe("Doosri Nazar app", () => {
   beforeEach(() => {
+    cleanup();
     window.history.replaceState(null, "", "/?family=fam-home");
     localSimulator.reset();
   });
@@ -295,13 +296,14 @@ describe("MatraGate app", () => {
     const offer = screen.getByRole("form", { name: "Set a reminder" });
     await waitFor(() => expect(within(offer).getByRole("button", { name: /^Earliest/ })).toHaveClass("chip-on"));
     fireEvent.click(within(offer).getByRole("button", { name: "Set reminder" }));
-    await screen.findByText(/Reminder set for/);
+    // Just the time: nothing else to read.
+    expect(await screen.findByText(/^Reminder set for [^.]+\.$/)).toBeInTheDocument();
     const panel = screen.getByRole("region", { name: "Dose reminders" });
     await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
 
     // Giving it early is refused at "Given": the first dose was only just logged.
     fireEvent.click(within(panel).getByRole("button", { name: "Given" }));
-    await within(panel).findByText(/Something changed since this reminder was set/);
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(/^Too early for this dose\. You can give it from [^.]+\.$/);
     expect((await localSimulator.getChildLedger("fam-home", "child-1")).doses).toHaveLength(1);
   });
 
@@ -347,4 +349,46 @@ describe("MatraGate app", () => {
     await screen.findByRole("heading", { name: "Riya" });
     expect(await localSimulator.listChildren("fam-home")).toHaveLength(2);
   });
+
+  it("in Hindi, every screen and message is Hindi (only brand and child names stay as written)", async () => {
+    localStorage.setItem("matragate.language", "hi");
+    try {
+      await setUpChild();
+      await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
+      render(<App />);
+      const card = (await screen.findByText(/Calpol Paediatric Suspension/i, { selector: "h3" })).closest("div.flex.flex-col") as HTMLElement;
+      fireEvent.click(within(card).getByRole("button", { name: /खुराक जांचें/ }));
+      await screen.findByText("देना ठीक है");
+      fireEvent.click(screen.getByRole("button", { name: /मैंने यह खुराक दे दी/ }));
+      const offer = await screen.findByRole("form", { name: "रिमाइंडर लगाएँ" });
+      await waitFor(() => expect(within(offer).getByRole("button", { name: /^सबसे पहले/ })).toHaveClass("chip-on"));
+      fireEvent.click(within(offer).getByRole("button", { name: "रिमाइंडर लगाएँ" }));
+      await screen.findByText(/^रिमाइंडर .+ के लिए लग गया।$/);
+      const panel = screen.getByRole("region", { name: "खुराक रिमाइंडर" });
+      fireEvent.click(await within(panel).findByRole("button", { name: "दे दी" }));
+      expect(await within(panel).findByRole("alert")).toHaveTextContent(/^अभी यह खुराक देना जल्दी है। इसे .+ से दे सकते हैं।$/);
+
+      // Medicine names stay as printed on the bottle; "English" is the button that switches back.
+      const text = (document.body.textContent ?? "")
+        .split("Calpol Paediatric Suspension (120 mg/5 mL)").join(" ")
+        .split("Riya").join(" ")
+        .split("English").join(" ");
+      expect(text.match(/[A-Za-z]{2,}/g) ?? []).toEqual([]);
+    } finally {
+      localStorage.removeItem("matragate.language");
+    }
+  });
+
+  it("shows no limit percentages and no 'not before' lines", async () => {
+    await setUpChild();
+    await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
+    render(<App />);
+    await checkFromHome(/Calpol Paediatric Suspension/i, "5");
+    await screen.findByText("OK to give");
+    fireEvent.click(screen.getByRole("button", { name: /I gave this dose/i }));
+    await screen.findByText(/Logged — your partner can see it/);
+    await screen.findByText(/Given in the last 24 hours/);
+    expect(document.body.textContent).not.toMatch(/%|of the limit|not before/i);
+  });
 });
+

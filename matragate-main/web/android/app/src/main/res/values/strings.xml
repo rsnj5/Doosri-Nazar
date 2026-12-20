@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">MatraGate</string>
-    <string name="title_activity_main">MatraGate</string>
+    <string name="app_name">Doosri Nazar</string>
+    <string name="title_activity_main">Doosri Nazar</string>
     <string name="package_name">com.matragate.app</string>
     <string name="custom_url_scheme">com.matragate.app</string>
 </resources>

@@ -153,7 +153,7 @@ def build_explanation_text(
         reasons_en.append(f"Too soon: the label gap between {ah_name} doses at this age is {ah['minGapHours']} hours.")
     if "NO_DOSE_RULE" in reason_codes:
         reasons_en.append(
-            f"Not checked — ask a pharmacist: MatraGate has no dose rule for {unchecked}, so it cannot say any amount is safe."
+            f"Not checked — ask a pharmacist: we have no dose rule for {unchecked}, so we cannot say any amount is safe."
         )
     if "UNDER_4_RESTRICTED_FDC" in reason_codes:
         reasons_en.append(

@@ -23,7 +23,8 @@ import { DisclaimerBar } from "./components/DisclaimerBar";
 import { MedicineCabinetStrip } from "./components/MedicineCabinetStrip";
 import { IdentifyPicker, type PickedProduct } from "./components/IdentifyPicker";
 import { ReminderPanel } from "./components/ReminderPanel";
-import { ReminderComposer, clockTime, type ReminderProblem } from "./components/ReminderComposer";
+import { ReminderComposer, type ReminderProblem } from "./components/ReminderComposer";
+import { APP_NAME, LANGUAGE_KEY, LanguageProvider, clockTime, reminderAlertText, saveLanguage, tr } from "./i18n";
 import { ScanCheckForm } from "./components/ScanCheckForm";
 import { TIMING_REASONS, friendlyError, reasonSentences } from "./friendly";
 import { alertPermission, isNativeApp, syncReminderAlerts, type AlertState } from "./native";
@@ -48,7 +49,6 @@ import type {
 const POLL_INTERVAL_MS = 5000;
 const DEFAULT_CHILD_ID = "child-1";
 const CAREGIVER_KEY = "matragate.caregiver";
-const LANGUAGE_KEY = "matragate.language";
 const CHILD_KEY = "matragate.child.";
 const ALERT_SYNC_MS = 60_000;
 
@@ -123,16 +123,46 @@ function reminderProblem(err: unknown, language: LanguageCode): ReminderProblem 
   const codes = Array.isArray(details.reasonCodes) ? (details.reasonCodes as string[]) : [];
   const earliestAt = typeof details.earliestAt === "string" ? details.earliestAt : undefined;
   const clash = details.clashWith as { displayName?: string; dueAt?: string } | undefined;
+  const code = err instanceof ApiCommitError ? err.code : "";
   let message: string;
-  if (err instanceof ApiCommitError && err.code === "REMINDER_CLASH" && clash?.dueAt) {
-    message = `That is too close to the ${clash.displayName ?? "other"} reminder at ${clockTime(Date.parse(clash.dueAt))}. Pick a different time.`;
-  } else if (err instanceof ApiCommitError && err.code === "TOO_EARLY") {
-    message = "That is too soon after the last dose.";
+  if (code === "REMINDER_CLASH" && clash?.dueAt) {
+    const at = clockTime(Date.parse(clash.dueAt), language);
+    message = tr(
+      language,
+      `That is too close to the ${clash.displayName ?? "other"} reminder at ${at}. Pick a different time.`,
+      `यह ${at} वाले ${clash.displayName ?? "दूसरे"} रिमाइंडर के बहुत पास है। कोई और समय चुनें।`
+    );
+  } else if (code === "TOO_EARLY" || (earliestAt && codes.every((c) => TIMING_REASONS.has(c)))) {
+    message = earliestAt
+      ? tr(
+          language,
+          `Too early for this dose. The earliest is ${clockTime(Date.parse(earliestAt), language)}.`,
+          `इस खुराक के लिए यह बहुत जल्दी है। सबसे पहले ${clockTime(Date.parse(earliestAt), language)} पर दे सकते हैं।`
+        )
+      : tr(language, "Too early for this dose. Pick a later time.", "इस खुराक के लिए यह बहुत जल्दी है। बाद का समय चुनें।");
   } else {
-    const reasons = reasonSentences(codes, language);
-    message = [friendlyError(err, "Couldn't set the reminder. Try again."), ...reasons].join(" ");
+    // One simple reason is enough; the first is the most important.
+    message = reasonSentences(codes, language)[0] ?? friendlyError(err, language, tr(language, "Couldn't set the reminder. Try again.", "रिमाइंडर नहीं लग पाया। फिर से कोशिश करें।"));
   }
   return { message, earliestAt };
+}
+
+/** Why "Given" was refused, in one short sentence. */
+function givenProblem(err: unknown, language: LanguageCode): string {
+  const details = err instanceof ApiCommitError ? err.details : {};
+  const codes = Array.isArray(details.reasonCodes) ? (details.reasonCodes as string[]) : [];
+  const earliestAt = typeof details.earliestAt === "string" ? details.earliestAt : undefined;
+  if (err instanceof ApiCommitError && err.code === "NOT_SAFE_NOW") {
+    if (earliestAt && codes.every((c) => TIMING_REASONS.has(c))) {
+      const at = clockTime(Date.parse(earliestAt), language);
+      return tr(language, `Too early for this dose. You can give it from ${at}.`, `अभी यह खुराक देना जल्दी है। इसे ${at} से दे सकते हैं।`);
+    }
+    const reason = reasonSentences(codes, language)[0];
+    return reason
+      ? `${tr(language, "Don't give it now.", "अभी न दें।")} ${reason}`
+      : friendlyError(err, language);
+  }
+  return friendlyError(err, language, tr(language, "Couldn't log this dose. Try again.", "खुराक दर्ज नहीं हो पाई। फिर से कोशिश करें।"));
 }
 
 function earliestFromLedger(ledger: LedgerResponse | null, ingredientNames: string[]): number | null {
@@ -267,15 +297,14 @@ function FamilyApp({
           .map((r) => ({
             reminderId: r.reminderId,
             dueMs: r.dueEpochSec * 1000,
-            title: `Time for ${l.child.name ? `${l.child.name}'s` : "the"} medicine`,
-            body: `${r.displayName} · ${r.proposedAmount} ${r.proposedUnit === "tablet" ? "tablet" : "ml"}. Due now — open MatraGate, it checks nothing changed before you give it.`,
+            ...reminderAlertText(l.child.name ?? "", r.displayName, r.proposedAmount, r.proposedUnit, language),
           }))
       );
       setAlertState(await syncReminderAlerts(alerts));
     } catch {
       /* try again on the next sync */
     }
-  }, [FAMILY_ID, CHILD_ID, kids]);
+  }, [FAMILY_ID, CHILD_ID, kids, language]);
   useEffect(() => {
     void syncAlerts();
     const t = setInterval(() => void syncAlerts(), ALERT_SYNC_MS);
@@ -291,26 +320,34 @@ function FamilyApp({
         // Signed-in mode: a one-time invite code, valid 48 hours. The family ID alone grants nothing.
         const invite = await createInvite(FAMILY_ID);
         url.searchParams.set("invite", invite.code);
-        note = `Invite sent. Your partner can also type the code ${invite.code} after signing in. It works once, within 48 hours.`;
+        note = tr(
+          language,
+          `Invite sent. Your partner can also type the code ${invite.code} after signing in. It works once, within 48 hours.`,
+          `आमंत्रण भेज दिया। आपका साथी साइन इन करके कोड ${invite.code} भी लिख सकता है। यह 48 घंटे में एक बार चलेगा।`
+        );
       } else {
         url.searchParams.set("family", FAMILY_ID);
-        note = "Link copied. Anyone with this link can see and log doses.";
+        note = tr(language, "Link copied. Anyone with this link can see and log doses.", "लिंक कॉपी हो गया। इस लिंक वाला कोई भी खुराक देख और दर्ज कर सकता है।");
       }
     } catch (err) {
-      setShareMessage(friendlyError(err, "Couldn't create an invite. Try again."));
+      setShareMessage(friendlyError(err, language, tr(language, "Couldn't create an invite. Try again.", "आमंत्रण नहीं बन पाया। फिर से कोशिश करें।")));
       return;
     }
     const link = url.toString();
     try {
       if (typeof navigator.share === "function") {
-        await navigator.share({ title: "MatraGate", text: "Join me on MatraGate to share our children's medicine log", url: link });
+        await navigator.share({
+          title: APP_NAME[language],
+          text: tr(language, "Join me on Doosri Nazar to share our children's medicine log", "बच्चों की दवा का रिकॉर्ड साझा करने के लिए दूसरी नज़र पर मेरे साथ जुड़ें"),
+          url: link,
+        });
         setShareMessage(note);
         return;
       }
       await navigator.clipboard.writeText(link);
       setShareMessage(note);
     } catch {
-      setShareMessage(`${note} Link: ${link}`);
+      setShareMessage(`${note} ${tr(language, "Link", "लिंक")}: ${link}`);
     }
   };
 
@@ -366,7 +403,7 @@ function FamilyApp({
         const res = await evaluateDose(req);
         setEvaluation(res);
       } catch (err) {
-        setCommitError(friendlyError(err, "Couldn't check this dose. Try again."));
+        setCommitError(friendlyError(err, lang, tr(lang, "Couldn't check this dose. Try again.", "खुराक की जांच नहीं हो पाई। फिर से कोशिश करें।")));
       } finally {
         setEvaluating(false);
       }
@@ -395,7 +432,7 @@ function FamilyApp({
       setCabinet(updated);
       setAddedToCabinet(true);
     } catch (err) {
-      setCommitError(friendlyError(err, "Couldn't save this medicine. Try again."));
+      setCommitError(friendlyError(err, language, tr(language, "Couldn't save this medicine. Try again.", "दवा सेव नहीं हो पाई। फिर से कोशिश करें।")));
     }
   };
 
@@ -403,16 +440,23 @@ function FamilyApp({
     try {
       const updated = await scanToCabinet(FAMILY_ID, { ...input, addedBy: caregiverId });
       setCabinet(updated);
-      return `Saved ${updated.addedItem?.displayName ?? "the medicine"}.`;
+      return tr(language, `Saved ${updated.addedItem?.displayName ?? "the medicine"}.`, `${updated.addedItem?.displayName ?? "दवा"} सेव हो गई।`);
     } catch (err) {
       const candidates = candidatesFromError(err);
       if (!candidates.length && !(err instanceof Error && "code" in err && (err as { code: string }).code === "UNVERIFIABLE_LABEL")) {
-        return friendlyError(err, "Couldn't save this medicine. Try again.");
+        return friendlyError(err, language, tr(language, "Couldn't save this medicine. Try again.", "दवा सेव नहीं हो पाई। फिर से कोशिश करें।"));
       }
+      const names = candidates.map((c) => c.displayName).join(", ");
       const hint = candidates.length
-        ? ` It might be ${candidates.map((c) => c.displayName).join(", ")} — use "Choose from list" if you are sure.`
+        ? tr(language, ` It might be ${names} — use "Choose from list" if you are sure.`, ` यह ${names} हो सकती है — पक्का हो तो "सूची से चुनें" इस्तेमाल करें।`)
         : "";
-      return `Couldn't read the label clearly. Photograph the side that lists what each ml or tablet contains.${hint}`;
+      return (
+        tr(
+          language,
+          "Couldn't read the label clearly. Photograph the side that lists what each ml or tablet contains.",
+          "लेबल साफ़ नहीं पढ़ा जा सका। वह हिस्सा फ़ोटो करें जहाँ लिखा है कि हर मि.ली. या गोली में क्या है।"
+        ) + hint
+      );
     }
   };
 
@@ -449,7 +493,8 @@ function FamilyApp({
   /** A reminder needs a saved medicine: save the checked one first if it isn't saved yet. */
   const reminderFromVerdict = async (amount: number, dueIso: string): Promise<ReminderProblem | null> => {
     const source = evaluation?.reminderSource;
-    if (!evaluation || !source) return { message: "Save this medicine first, then set a reminder." };
+    if (!evaluation || !source)
+      return { message: tr(language, "Save this medicine first, then set a reminder.", "पहले यह दवा सेव करें, फिर रिमाइंडर लगाएँ।") };
     let productId: string;
     try {
       if ("cabinetProductId" in source) {
@@ -467,10 +512,13 @@ function FamilyApp({
         }
       }
     } catch (err) {
-      return { message: friendlyError(err, "Couldn't save this medicine. Try again.") };
+      return { message: friendlyError(err, language, tr(language, "Couldn't save this medicine. Try again.", "दवा सेव नहीं हो पाई। फिर से कोशिश करें।")) };
     }
     const problem = await createCheckedReminder(productId, amount, evaluation.extraction.formulation === "tablet" ? "tablet" : "ml", dueIso);
-    if (!problem) setOfferDone(`Reminder set for ${clockTime(Date.parse(dueIso))}. We'll check nothing changed when you tap Given.`);
+    if (!problem) {
+      const at = clockTime(Date.parse(dueIso), language);
+      setOfferDone(tr(language, `Reminder set for ${at}.`, `रिमाइंडर ${at} के लिए लग गया।`));
+    }
     return problem;
   };
 
@@ -482,12 +530,7 @@ function FamilyApp({
       return null;
     } catch (err) {
       await refreshState();
-      const details = err instanceof ApiCommitError ? err.details : {};
-      const codes = Array.isArray(details.reasonCodes) ? (details.reasonCodes as string[]) : [];
-      return {
-        message: [friendlyError(err, "Couldn't log this dose. Try again."), ...reasonSentences(codes, language)].join(" "),
-        earliestAt: typeof details.earliestAt === "string" ? details.earliestAt : undefined,
-      };
+      return { message: givenProblem(err, language) };
     }
   };
 
@@ -499,7 +542,7 @@ function FamilyApp({
       return null;
     } catch (err) {
       await refreshState();
-      return friendlyError(err, "Couldn't update the reminder. Try again.");
+      return friendlyError(err, language, tr(language, "Couldn't update the reminder. Try again.", "रिमाइंडर अपडेट नहीं हो पाया। फिर से कोशिश करें।"));
     }
   };
 
@@ -542,11 +585,7 @@ function FamilyApp({
 
   const handleLanguageChange = (nextLang: LanguageCode) => {
     setLanguage(nextLang);
-    try {
-      localStorage.setItem(LANGUAGE_KEY, nextLang);
-    } catch {
-      /* private mode */
-    }
+    saveLanguage(nextLang);
     if (evaluation) {
       void runEvaluation({ lang: nextLang, reuseLastIdentification: true });
     }
@@ -570,7 +609,9 @@ function FamilyApp({
       setCommittedDoseId(committed.doseId);
       await refreshState();
     } catch (err) {
-      setCommitError(friendlyError(err, "The dose was not logged. Check it again before giving it."));
+      setCommitError(
+        friendlyError(err, language, tr(language, "The dose was not logged. Check it again before giving it.", "खुराक दर्ज नहीं हुई। देने से पहले फिर से जांचें।"))
+      );
       const updatedLedger = await getChildLedger(FAMILY_ID, CHILD_ID);
       setLedger(updatedLedger);
     } finally {
@@ -597,12 +638,17 @@ function FamilyApp({
     ? earliestFromLedger(ledger, evaluation.extraction.ingredients.map((i) => i.name))
     : null;
   const offerTitle = committedDoseId
-    ? `Set a reminder for ${childName ? `${childName}'s` : "the"} next dose?`
+    ? tr(
+        language,
+        `Set a reminder for ${childName ? `${childName}'s` : "the"} next dose?`,
+        `${childName ? `${childName} की` : ""} अगली खुराक का रिमाइंडर लगाएँ?`.trim()
+      )
     : onlyTiming
-      ? "Remind me when it's OK to give"
-      : "Remind me to give it later";
+      ? tr(language, "Remind me when it's OK to give", "जब देना ठीक हो, तब याद दिलाएँ")
+      : tr(language, "Remind me to give it later", "बाद में देने के लिए याद दिलाएँ");
 
   return (
+    <LanguageProvider lang={language}>
     <div className="min-h-screen text-slate-100 pb-[calc(3rem+env(safe-area-inset-bottom))]">
       <DisclaimerBar
         language={language}
@@ -616,7 +662,7 @@ function FamilyApp({
       <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
         {loadError && (
           <p role="status" className="notice border-amber-400/40 bg-amber-500/10 text-amber-100">
-            Can't reach the server. Check your internet connection; we'll keep trying.
+            {tr(language, "Can't reach the server. Check your internet connection; we'll keep trying.", "सर्वर से जुड़ नहीं पा रहे। इंटरनेट देखें; हम कोशिश करते रहेंगे।")}
           </p>
         )}
         {shareMessage && (
@@ -690,7 +736,7 @@ function FamilyApp({
                 )}
                 {canRemind && !showOffer && !offerDone && evaluation.verdict === "ALLOW" && !committedDoseId && (
                   <button type="button" className="text-xs font-medium text-indigo-200 underline-offset-4 hover:underline" onClick={() => setOfferOpen(true)}>
-                    Giving it later? Set a reminder instead
+                    {tr(language, "Giving it later? Set a reminder instead", "बाद में देंगे? रिमाइंडर लगाएँ")}
                   </button>
                 )}
                 {offerDone && (
@@ -736,6 +782,7 @@ function FamilyApp({
         )}
       </main>
     </div>
+    </LanguageProvider>
   );
 }
 

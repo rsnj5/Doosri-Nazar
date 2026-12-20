@@ -1,5 +1,6 @@
 import { Camera, ShieldCheck } from "lucide-react";
 import type { ChangeEvent } from "react";
+import { caregiverName, useLang, useT } from "../i18n";
 import type { CaregiverId, ProposedUnit } from "../types";
 
 interface ScanCheckFormProps {
@@ -31,6 +32,8 @@ export function ScanCheckForm({
   canSubmit,
   onSubmitEvaluate,
 }: ScanCheckFormProps) {
+  const t = useT();
+  const lang = useLang();
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -44,11 +47,14 @@ export function ScanCheckForm({
   };
 
   return (
-    <section aria-label="Check a dose" className="card space-y-4">
+    <section aria-label={t("Check a dose", "खुराक जांचें")} className="card space-y-4">
       <div>
-        <h2 className="card-title">Check a dose before giving it</h2>
+        <h2 className="card-title">{t("Check a dose before giving it", "देने से पहले खुराक जांचें")}</h2>
         <p className="card-sub mt-0.5">
-          Photograph the part of the box, bottle or strip that says what each ml or tablet contains.
+          {t(
+            "Photograph the part of the box, bottle or strip that says what each ml or tablet contains.",
+            "डिब्बे, बोतल या पत्ते का वह हिस्सा फ़ोटो करें जहाँ लिखा है कि हर मि.ली. या गोली में क्या है।"
+          )}
         </p>
       </div>
 
@@ -59,18 +65,18 @@ export function ScanCheckForm({
           </div>
           <div>
             <div className="card-title">
-              {imagePreview ? "Take another photo" : "Take a photo of the label"}
+              {imagePreview ? t("Take another photo", "दूसरी फ़ोटो लें") : t("Take a photo of the label", "लेबल की फ़ोटो लें")}
             </div>
-            <div className="text-[11px] text-slate-400">Hold it flat, in good light, without glare</div>
+            <div className="text-[11px] text-slate-400">{t("Hold it flat, in good light, without glare", "सीधा रखें, अच्छी रोशनी में, बिना चमक के")}</div>
           </div>
           <input type="file" accept="image/*" capture="environment" onChange={handleFileChange} className="sr-only" />
         </label>
 
         {imagePreview && (
           <div className="flex items-center gap-2 rounded-2xl border border-white/15 bg-black/30 p-2">
-            <img src={imagePreview} alt="Medicine label photo" className="h-12 w-12 rounded-xl object-cover" />
+            <img src={imagePreview} alt={t("Medicine label photo", "दवा के लेबल की फ़ोटो")} className="h-12 w-12 rounded-xl object-cover" />
             <button type="button" onClick={onClearImage} className="text-xs text-slate-300 hover:text-red-300 px-2">
-              Remove
+              {t("Remove", "हटाएँ")}
             </button>
           </div>
         )}
@@ -79,7 +85,7 @@ export function ScanCheckForm({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-white/10 pt-3">
         <div>
           <label htmlFor="proposed-amount" className="block text-xs text-slate-400 mb-1">
-            How much will you give?
+            {t("How much will you give?", "कितनी देंगे?")}
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -103,7 +109,7 @@ export function ScanCheckForm({
                     proposedUnit === u ? "bg-white text-slate-900 shadow" : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {u === "ml" ? "ml" : "tablets"}
+                  {u === "ml" ? t("ml", "मि.ली.") : t("tablets", "गोली")}
                 </button>
               ))}
             </div>
@@ -111,7 +117,7 @@ export function ScanCheckForm({
         </div>
 
         <div>
-          <span className="block text-xs text-slate-400 mb-1">Who is giving it?</span>
+          <span className="block text-xs text-slate-400 mb-1">{t("Who is giving it?", "कौन दे रहा है?")}</span>
           <div className="inline-flex rounded-2xl border border-white/15 bg-black/30 p-0.5 text-xs">
             {(["Mom", "Dad"] as CaregiverId[]).map((cg) => (
               <button
@@ -122,7 +128,7 @@ export function ScanCheckForm({
                   caregiverId === cg ? "bg-white text-slate-900 shadow" : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                {cg}
+                {caregiverName(cg, lang)}
               </button>
             ))}
           </div>
@@ -136,10 +142,13 @@ export function ScanCheckForm({
         className="btn-primary w-full"
       >
         <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-        {loading ? "Checking..." : "Check this dose"}
+        {loading ? t("Checking...", "जांच हो रही है...") : t("Check this dose", "यह खुराक जांचें")}
       </button>
       {!canSubmit && (
-        <p className="text-center text-[11px] text-slate-500">Take a photo first, or tap "Check a dose" on a medicine at home.</p>
+        <p className="text-center text-[11px] text-slate-500">{t(
+            'Take a photo first, or tap "Check a dose" on a medicine at home.',
+            'पहले फ़ोटो लें, या घर की किसी दवा पर "खुराक जांचें" दबाएँ।'
+          )}</p>
       )}
     </section>
   );

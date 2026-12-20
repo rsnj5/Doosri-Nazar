@@ -1,4 +1,8 @@
-# MATRAGATE — A Winter Medicine Double-Check for Parents
+# Doosri Nazar (code name MATRAGATE) — A Winter Medicine Double-Check for Parents
+
+> The app's name, everywhere a parent sees it (screens, phone app, notifications), is **Doosri Nazar** (दूसरी नज़र). `MatraGate` stays as the name of the code, the AWS stack and the repository.
+>
+> **One language at a time.** In Hindi mode every screen, message, error and notification is Hindi; in English mode, English. Only medicine names stay as printed on the bottle, so the parent can compare them with the label.
 
 **Built for WeMakeDevs × AWS Winter Hacks (`ap-south-1`, Mumbai)**
 

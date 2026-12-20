@@ -1,6 +1,7 @@
 /** Phone notifications for next-dose reminders (REQ-16), via the Web Push standard. */
 import { AUTH_ENABLED } from "./auth";
 import { deletePushSubscription, savePushSubscription } from "./api";
+import type { LanguageCode } from "./types";
 
 const VAPID_PUBLIC_KEY = ((import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) ?? "").trim();
 const STORE_KEY = "matragate.push.v1";
@@ -43,7 +44,7 @@ export async function getPushState(): Promise<PushState> {
   return sub && localStorage.getItem(STORE_KEY) ? "on" : "off";
 }
 
-export async function enablePush(familyId: string): Promise<void> {
+export async function enablePush(familyId: string, language: LanguageCode = "en"): Promise<void> {
   const permission = await Notification.requestPermission();
   if (permission !== "granted") {
     throw new Error("Notifications are blocked. Allow them for this site in your phone's settings.");
@@ -56,8 +57,15 @@ export async function enablePush(familyId: string): Promise<void> {
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
     }));
-  const saved = await savePushSubscription(familyId, sub.toJSON());
+  const saved = await savePushSubscription(familyId, sub.toJSON(), language);
   localStorage.setItem(STORE_KEY, JSON.stringify({ familyId, subscriptionId: saved.subscriptionId }));
+}
+
+/** The server writes notifications in the language saved with this phone: keep it current. */
+export async function updatePushLanguage(familyId: string, language: LanguageCode): Promise<void> {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg ? await reg.pushManager.getSubscription() : null;
+  if (sub) await savePushSubscription(familyId, sub.toJSON(), language);
 }
 
 export async function disablePush(): Promise<void> {
