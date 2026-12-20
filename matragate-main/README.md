@@ -1,98 +1,110 @@
-# Doosri Nazar (code name MATRAGATE) — A Winter Medicine Double-Check for Parents
+# Doosri Nazar (दूसरी नज़र)
 
-> The app's name, everywhere a parent sees it (screens, phone app, notifications), is **Doosri Nazar** (दूसरी नज़र). `MatraGate` stays as the name of the code, the AWS stack and the repository.
->
-> **One language at a time.** In Hindi mode every screen, message, error and notification is Hindi; in English mode, English. Only medicine names stay as printed on the bottle, so the parent can compare them with the label.
+**A second look before every dose.** Doosri Nazar checks a child's medicine dose before a parent gives it. The parent photographs the medicine they have already picked and enters the amount; the app answers **OK to give** or **Don't give this dose**, in Hindi or English.
 
-**Built for WeMakeDevs × AWS Winter Hacks (`ap-south-1`, Mumbai)**
+Built for **WeMakeDevs × AWS Winter Hacks**. Runs serverless on AWS in Mumbai (`ap-south-1`). `MatraGate` is the code name used for the repository, the AWS stack and the code; parents only ever see **Doosri Nazar**.
 
-> **Safety Disclaimer:** MATRAGATE is strictly a **fail-closed household safety double-check tool**, **NOT medical advice**. It never diagnoses, prescribes, or recommends a medicine or dosage. Whenever labels are ambiguous, clipped, or out of safe bounds, it refuses (`DENY`) and instructs caregivers to consult a doctor or pharmacist.
+> **Not medical advice.** Doosri Nazar is a fail-closed household double-check. It never diagnoses, prescribes or suggests a medicine or an amount. When a label is unclear or a dose is out of bounds, it refuses and tells the parent to ask a doctor or pharmacist.
 
 ---
 
-## Why MATRAGATE (And Why a General Chatbot Fails Here)
+## Features
 
-December in India means late-night pediatric fevers and half-used winter bottles sitting together on a shelf. A plain chatbot fails in three fatal ways where MATRAGATE's AWS architecture holds:
+- **Dose check:** photograph the label, enter the amount (ml, drops, tablets or half a tablet) and get **OK to give** or **Don't give this dose** with the reason in plain words.
+- **How was this checked?** Every overdose or too-soon refusal has a panel showing the child's weight and age, the calculation (for example `15 mg × 13 kg = 195 mg`), the last dose and minimum gap, and links to the published source of each limit.
+- **When the photo can't be verified:** a cut strip or blurry photo often doesn't show the salt and mg, so the app doesn't guess. A "Which medicine is this?" list pops up with the closest matches, the parent's saved medicines first. If the parent is sure a match is the same as their box, they pick it and the dose is checked as usual. The result is marked "picked from the list" (ADR-0006).
+- **One family, two phones:** parents sign in with email or Google (Amazon Cognito). The first parent starts the family and sends a one-time invite link (valid 48 hours). Both phones share one record of doses given; when one parent logs a dose, the other parent's phone gets a "Dose logged" notification.
+- **Several children:** each child has their own record and reminders; the medicines at home are shared.
+- **Reminders:** right under a result, one tap sets a reminder for when the next dose is allowed. The reminder is checked when it is set, so it can never be an unsafe dose. It rings on Android and arrives as a push notification on both parents' phones, even with the app closed. **Given** logs the dose after a last check; **Not given** closes it.
+- **Medicines at home:** a shared cabinet with expiry, stock (it goes down with each logged dose) and warnings for risky combinations, such as paracetamol drops (100 mg/ml) next to paracetamol syrup (24 mg/ml).
+- **Hindi or English, never mixed:** in Hindi mode every screen, error and notification is in Hindi; only medicine names stay as printed on the label. **Read aloud** speaks the result (Amazon Polly).
+- **Web and Android:** a PWA served from CloudFront, and an Android app built from the same code with Capacitor (`web/android`).
 
-1. **Shared Multi-Caregiver Ledger (`REQ-09`):** Two parents on different night shifts share a rolling 24-hour family dosing log in **Amazon DynamoDB**, with atomic `TransactWriteItems` optimistic locking that blocks concurrent duplicate doses (`409 DUPLICATE_CAREGIVER_RACE`).
-2. **Shared Home Medicine Cabinet (`REQ-13`):** Tracks which bottles are already in the house and proactively flags shelf hazards—including having paracetamol drops (`100 mg/mL`) next to paracetamol syrup (`24 mg/mL`), multiple paracetamol-containing cold bottles, or under-4 restricted combo syrups.
-3. **Composition-First Indian Label Gate (`REQ-01`–`REQ-07`):** Because India has 100,000+ local generic brands, MATRAGATE prioritizes the printed Indian Pharmacopoeia (IP) generic salt composition (`"Each ml / 5 ml contains..."`) over brand-name lookup, corroborates **Amazon Bedrock Nova** against raw **Amazon Textract** OCR tokens, and **fails closed** on scissor-cut blister strips (`DENY: UNVERIFIABLE_LABEL`) or MoHFW **S.O. 4595(E)** under-4 chlorpheniramine + phenylephrine warnings.
+## How it decides: AI proposes, rules decide
 
----
-
-## Core Principle: "AI Proposes, Formal Math Decides"
-
-| Layer | Technology | Guarantee |
+| Layer | Technology | What it guarantees |
 | --- | --- | --- |
-| **Multimodal Perception** | Amazon Bedrock Nova + Amazon Textract (parallel) | Proposes label fields; deterministic Python gate sets `label_verified = false` if clipped, glared, or uncorroborated. |
-| **Composition-First FDC Graph** | `packages/fdc-graph` (13 canonical winter salts + curated OTC catalog) | Works on unseen local generic brands; selects conservative max strength when label and catalog differ. |
-| **Deterministic PK Math** | `packages/pk-engine` (`Decimal` fixed-point scaling) | Computes `mg/kg * 100` (fail-safe ceiling) and hours elapsed (`floor`); zero LLM arithmetic. |
-| **Formally Verified Policy** | AWS Cedar (`strands-agents[cedar]`) + Rust **`cedar-policy-symcc`** (`cvc5`) | **19 SMT theorems proved (`0` counterexamples)** across `ApproveDose` & `CommitDose` + Strands `CedarAuthorization` tool gate. |
-| **Atomic State & Bilingual Voice** | DynamoDB `TransactWriteItems` + Amazon Polly (`hi-IN` / `en-IN`) | Prevents two-parent race conditions and explains verdicts calmly in Hindi or English. |
-| **Production AWS Guardrails** | Single-stack CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray, SSM kill switch, EventBridge | Zero idle-cost infra (no NAT/RDS/EKS); CloudWatch Alarm with `TreatMissingData: BREACHING`. |
+| Label reading | Amazon Textract + Amazon Bedrock Nova Lite (APAC inference profile), in parallel | A label counts only when both read every salt and its mg and Nova is at least 70% confident; otherwise it is unverified. |
+| Composition catalog | `packages/fdc-graph` | Matches by salt and strength, not brand, so unseen local generics still work. |
+| Dose maths | `packages/pk-engine` (fixed-point `Decimal`) | mg/kg, 24-hour totals and hours since the last dose, computed deterministically. No LLM does arithmetic. |
+| Decision | AWS Cedar policies + Rust `cedar-policy-symcc` (cvc5) | 19 SMT theorems proved, 0 counterexamples, across `ApproveDose` and `CommitDose`. The Strands agent can only log a dose through a Cedar-guarded tool. |
+| Shared record | Amazon DynamoDB `TransactWriteItems` | Two parents logging at once can't both succeed; stock updates with the dose. |
 
-### Dose limits the engine enforces
+Formal proofs cover the policy logic, not the camera: that is why label reading fails closed when the two readers disagree.
+
+### Dose limits
 
 | Medicine | Single dose | 24 h total | Minimum gap | Other |
 | --- | --- | --- | --- | --- |
-| Paracetamol | 15 mg/kg, never above 1000 mg | 60 mg/kg, never above 4000 mg | 4 h between paracetamol doses | Not within 6 h of ibuprofen |
-| Ibuprofen | 10 mg/kg, never above 400 mg | 30 mg/kg, never above 1200 mg | 6 h | Blocked under 6 months; not within 4 h of paracetamol |
+| Paracetamol | 15 mg/kg, max 1000 mg | 60 mg/kg, max 4000 mg | 4 h | Not within 6 h of ibuprofen |
+| Ibuprofen | 10 mg/kg, max 400 mg | 30 mg/kg, max 1200 mg | 6 h | Blocked under 6 months; not within 4 h of paracetamol |
 | Cetirizine, 2–5 years | 2.5 mg | 5 mg | 12 h | Under 2 years: ask a doctor |
 | Cetirizine, 6–11 years | 5 mg | 10 mg | 12 h | |
 | Cetirizine, 12 years and over | 10 mg | 10 mg | 24 h | |
 | Levocetirizine, 2–5 years | 1.25 mg | 1.25 mg | 24 h | Under 2 years: ask a doctor |
 | Levocetirizine, 6–11 years | 2.5 mg | 2.5 mg | 24 h | |
 | Levocetirizine, 12 years and over | 5 mg | 5 mg | 24 h | |
-| Anything else (mefenamic acid, CPM, PE, …) | — | — | — | **Not checked — ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
+| Anything else (mefenamic acid, CPM, PE, …) | — | — | — | **Not checked, ask a pharmacist** (`NO_DOSE_RULE`, never a pass) |
 
-Other checks on every dose:
-- **Label:** the photo counts only when Nova and Textract both read every salt and its mg, and Nova is at least 70% confident. A partly cut photo is fine if the salt and mg are still visible.
-- **Halving tablets:** ordinary tablets may be halved; the limits above apply to the half. Capsules and slow-release or enteric-coated tablets (SR, ER, CR, XR, MR, DSR, EC…) are never split.
-- **Same dose twice:** a second dose logged within 60 seconds of the last one is blocked, so two parents tapping at once can't double-dose.
+Always refused:
+- **Under 3 months:** every dose needs a doctor.
+- **Under 4 years:** chlorpheniramine + phenylephrine combinations (MoHFW S.O. 4595(E)).
+- **Unsafe splitting:** ordinary tablets may be halved (the limits apply to the half); capsules and SR, ER, CR, XR, MR, DSR or EC tablets are never split.
+- **Same dose twice:** a second log of the same dose within 60 seconds.
 
-Paracetamol and ibuprofen use the usual pediatric weight-based limits in standard references (e.g. BNF for Children, IAP). Cetirizine and levocetirizine use age-band limits from product labels (US FDA Drug Facts / prescribing information and UK SmPCs); where those labels differ, the stricter value is used (REQ-17). Each minimum gap applies to the next dose of that same medicine: the 4 h paracetamol gap, for example, does not block a cetirizine-only dose (Calpol leaflet and NHS: gap between paracetamol doses; Drugs.com and Patient.info list no cetirizine–paracetamol interaction). Switching between paracetamol and ibuprofen is blocked inside the other medicine's gap, because the NHS advises not giving them together and only alternating them if a doctor or nurse says to (REQ-03.4, `PCM_IBU_SWITCH_NEEDS_ADVICE`). Combination products such as Ibugesic Plus or Combiflam are checked against both limits; ask a pharmacist before using them in a child. The limits are encoded as written; the app itself has not been clinically validated.
+Switching between paracetamol and ibuprofen is blocked inside the other medicine's gap, because the NHS advises alternating them only on a doctor's or nurse's advice. Combination products (Ibugesic Plus, Combiflam) are checked against both limits.
 
-### Family sharing, cabinet and reminders
+**Sources:** paracetamol: [bpac NZ](https://bpac.org.nz/2018/paracetamol.aspx), [Sydney Children's Hospitals Network](https://resources.schn.health.nsw.gov.au/policies/policies/pdf/2008-8006.pdf); ibuprofen: [MSF Medical Guidelines](https://medicalguidelines.msf.org/viewport/EssDr/english/ibuprofen-oral-16683877.html); dosing gaps: [American Family Physician, 2012](https://www.aafp.org/pubs/afp/issues/2012/0301/p518.html); cetirizine and levocetirizine: product labels (US FDA, UK SmPC), stricter value where they differ. The limits are encoded as published; the app has not been clinically validated.
 
-- **Sign-in and one family, two phones:** in the deployed app each parent signs in with email and password (Amazon Cognito). Parents can also tap **Continue with Google** (docs/DEPLOY.md section 10). The first parent taps **Start our family**; **Invite** then makes a one-time invite link (`?invite=…`, valid 48 hours). **Log out** is in the header. The API checks on every request that the caller is a parent in that family, so families' records and logs never mix (REQ-15). Both phones refresh every 5 seconds and on focus. The offline demo (no API configured) has no sign-in and uses an unprotected `?family=` link.
-- **Cabinet:** add from a verified scan ("Verified from label"), with **Scan my cabinet**, or pick from the catalog ("Added manually, not verified from label"). Expiry, stock, restock and low-stock alerts; stock goes down with each logged dose.
-- **Several children:** a family can add as many children as it has and switch between them; each has its own log and reminders, and the medicines at home are shared.
-- **Reminders:** after a dose is checked, the app offers a reminder right under the verdict (for the next dose, or for when a too-soon dose will be OK). The reminder is the safety check: the dose and time are checked when it is set, counting doses already given and the child's other reminders, so a wrong dose or a too-short gap is refused then. **Given** logs the dose (with a last look in case the other parent gave something since); **Not given** closes it. Either way the app offers the next reminder. In the Android app, reminders ring on the phone at their time. In the deployed app, tap **Turn on phone notifications** and both parents' phones get a notification when the reminder is due, even with the app closed (Web Push through EventBridge Scheduler, REQ-16). On iPhone, add the app to the Home Screen first. If a parent already marked the reminder, no notification is sent. When one parent logs a dose, the other parent's phone gets a "Dose logged" notification too, so nobody gives a second dose by mistake.
-- **Cut strips:** when the label can't be read, pick the medicine (your cabinet first, spelling-tolerant search) and confirm its composition. Each verdict says how the medicine was identified (ADR-0006).
+## AWS architecture
 
-> **Honest Proof Boundary:** `cedar-policy-symcc` formally proves that the Cedar policy logic *always* returns `DENY` whenever computed inputs exceed safety invariants. Formal policy proofs cannot verify physical camera focus or lighting—which is why dual-OCR corroboration fails closed whenever label evidence is incomplete.
+One CDK v2 stack in `ap-south-1` (`infra/lib/matragate-stack.ts`), checked with `cdk-nag`. No NAT, RDS or always-on compute.
 
----
+- **Amazon CloudFront + private S3:** serves the PWA.
+- **Amazon Cognito:** email and Google sign-in, families, one-time invites. The API checks family membership on every request.
+- **Amazon API Gateway (HTTP API) → AWS Lambda:** two Python 3.12 functions on ARM64 (the API, and the push sender for reminders), traced with **AWS X-Ray**.
+- **Private scan bucket:** label photos are deleted after 1 day.
+- **Amazon Textract + Amazon Bedrock Nova Lite:** read the label; **Strands Agents** with a Cedar-guarded commit tool.
+- **Amazon DynamoDB:** family record, children, doses, cabinet, reminders and push subscriptions.
+- **Amazon EventBridge Scheduler:** fires reminders as Web Push (VAPID); "Dose logged" pushes go to the other parent.
+- **Amazon Polly:** reads results aloud in Hindi or English.
+- **AWS Systems Manager:** kill switch that stops every check at once, and the VAPID private key (SecureString).
+- **Amazon EventBridge + Amazon CloudWatch:** audit rule for high-severity refusals, and an alarm with `TreatMissingData: BREACHING`.
 
-## Repository Structure & Team Ownership
+## Repository layout
 
-| Track | Path | Scope |
-| --- | --- | --- |
-| **P1 (Infra & Distributed State)** | `infra/`, `services/ledger/`, `.github/workflows/` | CDK v2 (`ap-south-1`), `cdk-nag`, X-Ray/SSM/EventBridge, DynamoDB transactional ledger & cabinet |
-| **P2 (Formal Safety & Domain Math)** | `packages/fdc-graph/`, `packages/pk-engine/`, `packages/cedar-verifier/` | Indian generic salt graph, fixed-point PK engine, Cedar policies, Rust `symcc-proofs` (`cvc5`) |
-| **P3 (Multimodal Agent & PWA)** | `services/agent/`, `web/` | Strands agent + Nova/Textract/Polly + plain-language PWA and Android app (Capacitor, `web/android`) |
-| **SDD Specs & Contracts** | `specs/`, `docs/adr/`, `AGENTS.md` | EARS requirements (`REQ-01..REQ-16`), OpenAPI 3.1, JSON Schema, Cedar v4 schema, 7 ADRs |
+| Path | What's there |
+| --- | --- |
+| `infra/` | CDK stack, cdk-nag, infrastructure tests |
+| `services/agent/` | Label reading, dose check, Strands agent, Polly, push messages |
+| `services/ledger/` | Families, children, dose record, cabinet, reminders, push subscriptions |
+| `packages/fdc-graph/` | Salt and product catalog (`catalog.v1.json`) |
+| `packages/pk-engine/` | Dose maths and antihistamine age bands |
+| `packages/cedar-verifier/` | Cedar policies, evaluator, Rust SymCC proofs (`symcc-proofs/`) |
+| `web/` | React + TypeScript + Vite + Tailwind PWA; Android app in `web/android` |
+| `specs/`, `docs/adr/`, `AGENTS.md` | Requirements (EARS, REQ-01 to REQ-17), OpenAPI 3.1 contract, design decisions |
 
----
+## Build, test and deploy
 
-## Verification & Local Development
-
-Run the full closed-loop verifier across all 5 stages (Spec Parity, Python + Moto + Strands suites, Rust `cedar-policy-symcc` SMT proofs, CDK + `cdk-nag` + synth, Vite build + Vitest):
+Run every check (spec parity, Python tests, SymCC proofs, CDK synth with cdk-nag, web build and tests):
 
 ```bash
 ./scripts/verify.sh
 ```
 
-Step-by-step first deploy from Windows, including AWS account setup: [`docs/DEPLOY.md`](docs/DEPLOY.md).
+First deploy from Windows, including AWS account setup and Google sign-in: [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
-Package the ARM64 Lambda deployment bundle for AWS `ap-south-1`:
+Package the Lambda bundle and deploy:
 
 ```bash
 ./scripts/package_lambda.sh --install-deps
-(cd infra && npx cdk deploy)
 ```
 
-For reminder notifications, generate a VAPID key pair once. Store the private key only in SSM (never in git), and pass a contact address for push services with `-c vapidSubject=mailto:<you>` on `cdk deploy`:
+```bash
+(cd infra && npx cdk deploy -c vapidSubject=mailto:<you>)
+```
+
+For push notifications, generate a VAPID key pair once and store the private key only in SSM, never in git:
 
 ```bash
 python3 scripts/generate_vapid_keys.py
@@ -102,18 +114,16 @@ python3 scripts/generate_vapid_keys.py
 aws ssm put-parameter --region ap-south-1 --type SecureString --name /matragate/prod/vapid-private-key --value '<private key>'
 ```
 
-Then build the PWA against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` outputs from `cdk deploy` and the public VAPID key:
+Build the web app against the deployed stack, using the `HttpApiEndpoint` and `UserPoolClientId` stack outputs and the public VAPID key:
 
 ```bash
 cd web && VITE_API_BASE_URL=<HttpApiEndpoint> VITE_COGNITO_CLIENT_ID=<UserPoolClientId> VITE_COGNITO_REGION=ap-south-1 VITE_VAPID_PUBLIC_KEY=<public key> npm run build
 ```
 
-Without `VITE_API_BASE_URL` the PWA runs the offline simulator with no sign-in.
+Without `VITE_API_BASE_URL`, the web app runs an offline simulator with no sign-in.
 
----
+## AI tooling and license
 
-## AI Tooling Disclosure & License
-
-Built using Spec-Driven Development (`AGENTS.md`, `specs/`) with Antigravity AI coding agents assisting module scaffolding, test generation, and AWS CDK synthesis, verified deterministically via `./scripts/verify.sh`, Rust `cedar-policy-symcc` SMT proofs, `cdk-nag`, and automated unit/concurrency tests.
+Built with Spec-Driven Development (`AGENTS.md`, `specs/`), with AI coding agents (Antigravity and Claude Code) helping with scaffolding, tests and CDK code. Everything is checked by `./scripts/verify.sh`, the SymCC proofs, cdk-nag and automated tests.
 
 Released under the [MIT License](LICENSE).
