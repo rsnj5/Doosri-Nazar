@@ -17,6 +17,7 @@ import type {
   EvaluateRequest,
   EvaluateResponse,
   HealthResponse,
+  LanguageCode,
   LedgerResponse,
 } from "./types";
 
@@ -268,11 +269,12 @@ export async function acceptInvite(code: string): Promise<{ familyId: string }> 
 
 export async function savePushSubscription(
   familyId: string,
-  subscription: PushSubscriptionJSON
+  subscription: PushSubscriptionJSON,
+  language: LanguageCode = "en"
 ): Promise<{ subscriptionId: string; familyId: string; userId: string }> {
   return fetchJson(`/v1/families/${encodeURIComponent(familyId)}/push-subscriptions`, {
     method: "POST",
-    body: JSON.stringify({ subscription }),
+    body: JSON.stringify({ subscription, language }),
   });
 }
 

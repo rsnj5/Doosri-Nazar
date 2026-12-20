@@ -1,6 +1,7 @@
 import { Camera, Check, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { searchCatalog } from "../api";
+import { useT } from "../i18n";
 import type { CatalogProduct, IdentificationCandidate } from "../types";
 
 export interface PickedProduct {
@@ -14,13 +15,16 @@ export interface PickedProduct {
 /** Debounced, spelling-tolerant catalog search ("dollo 650" finds "Dolo 650"). */
 export function CatalogSearch({
   onPick,
-  placeholder = "Type the name on the strip, e.g. dolo 650",
-  label = "Search medicines",
+  placeholder,
+  label,
 }: {
   onPick: (product: CatalogProduct) => void;
   placeholder?: string;
   label?: string;
 }) {
+  const t = useT();
+  placeholder ??= t("Type the name on the strip, e.g. dolo 650", "पत्ते पर लिखा नाम लिखें, जैसे dolo 650");
+  label ??= t("Search medicines", "दवा खोजें");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<CatalogProduct[]>([]);
   const [searched, setSearched] = useState(false);
@@ -66,7 +70,7 @@ export function CatalogSearch({
         />
       </label>
       {results.length > 0 && (
-        <ul className="space-y-1" aria-label="Search results">
+        <ul className="space-y-1" aria-label={t("Search results", "खोज के नतीजे")}>
           {results.map((p) => (
             <li key={p.productId}>
               <button
@@ -82,7 +86,7 @@ export function CatalogSearch({
         </ul>
       )}
       {searched && results.length === 0 && (
-        <p className="text-[11px] text-slate-500">No match. Check the spelling and the strength printed on the strip.</p>
+        <p className="text-[11px] text-slate-500">{t("No match. Check the spelling and the strength printed on the strip.", "कुछ नहीं मिला। स्पेलिंग और पत्ते पर लिखी ताकत जांचें।")}</p>
       )}
     </div>
   );
@@ -100,6 +104,7 @@ interface IdentifyPickerProps {
  * "Not sure" never guesses: it asks for a photo of the back of the strip or the box.
  */
 export function IdentifyPicker({ candidates, onConfirm, busy = false }: IdentifyPickerProps) {
+  const t = useT();
   const [pending, setPending] = useState<PickedProduct | null>(null);
   const [notSure, setNotSure] = useState(false);
 
@@ -109,23 +114,25 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
   if (notSure) {
     return (
       <section
-        aria-label="Identify medicine"
+        aria-label={t("Identify medicine", "दवा पहचानें")}
         className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-100 space-y-2"
       >
         <div className="flex items-center gap-2 font-semibold">
           <Camera className="h-4 w-4" aria-hidden="true" />
-          No dose check without knowing the medicine
+          {t("No dose check without knowing the medicine", "दवा पता हुए बिना खुराक जांच नहीं होगी")}
         </div>
         <p>
-          MatraGate will not guess. Take a photo of the <strong>back of the strip</strong> (where the salt and mg are
-          printed) or of the <strong>box</strong>, then scan again. If you still can't tell, ask a pharmacist.
+          {t(
+            "We will not guess. Take a photo of the back of the strip (where the salt and mg are printed) or of the box, then scan again. If you still can't tell, ask a pharmacist.",
+            "हम अंदाज़ा नहीं लगाएँगे। पत्ते के पीछे की (जहाँ साल्ट और मि.ग्रा. लिखा है) या डिब्बे की फ़ोटो लें, फिर से स्कैन करें। फिर भी पता न चले तो फार्मासिस्ट से पूछें।"
+          )}
         </p>
         <button
           type="button"
           onClick={() => setNotSure(false)}
           className="rounded-xl border border-amber-500/40 px-2.5 py-1 font-medium hover:bg-amber-500/20"
         >
-          Back to the list
+          {t("Back to the list", "सूची पर वापस")}
         </button>
       </section>
     );
@@ -133,22 +140,25 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
 
   return (
     <section
-      aria-label="Identify medicine"
+      aria-label={t("Identify medicine", "दवा पहचानें")}
       className="card space-y-3"
     >
       <div>
-        <h2 className="card-title">Which medicine is this?</h2>
+        <h2 className="card-title">{t("Which medicine is this?", "यह कौन सी दवा है?")}</h2>
         <p className="text-xs text-slate-400">
-          The label could not be read. Pick it from your cabinet or search by the name on the strip.
+          {t(
+            "The label could not be read. Pick it from your medicines at home or search by the name on the strip.",
+            "लेबल पढ़ा नहीं जा सका। घर की दवाओं में से चुनें या पत्ते पर लिखे नाम से खोजें।"
+          )}
         </p>
       </div>
 
       {pending ? (
-        <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-3 text-xs space-y-2" role="alertdialog" aria-label="Confirm medicine">
+        <div className="rounded-2xl border border-violet-500/40 bg-violet-500/10 p-3 text-xs space-y-2" role="alertdialog" aria-label={t("Confirm medicine", "दवा पक्की करें")}>
           <p className="text-slate-100">
-            <strong>{pending.displayName}</strong>: {pending.composition}. <strong>Is this right?</strong>
+            <strong>{pending.displayName}</strong>: {pending.composition}. <strong>{t("Is this right?", "क्या यह सही है?")}</strong>
           </p>
-          <p className="text-[11px] text-slate-400">Compare with the name and mg printed on the strip or box.</p>
+          <p className="text-[11px] text-slate-400">{t("Compare with the name and mg printed on the strip or box.", "पत्ते या डिब्बे पर लिखे नाम और मि.ग्रा. से मिलाएँ।")}</p>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -157,7 +167,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
               className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-500 to-sky-400 disabled:opacity-60 px-3 py-1.5 font-semibold text-white"
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              Yes, check this dose
+              {t("Yes, check this dose", "हाँ, यह खुराक जांचें")}
             </button>
             <button
               type="button"
@@ -165,7 +175,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
               className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 py-1.5 text-slate-200 hover:bg-white/10"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
-              No
+              {t("No", "नहीं")}
             </button>
           </div>
         </div>
@@ -173,7 +183,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
         <>
           {cabinetFirst.length > 0 && (
             <div className="space-y-1">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">In your cabinet</div>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-300">{t("In your medicines at home", "घर की दवाओं में")}</div>
               {cabinetFirst.map((c) => (
                 <CandidateButton key={c.productId} candidate={c} onPick={setPending} />
               ))}
@@ -181,7 +191,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
           )}
           {fromCatalog.length > 0 && (
             <div className="space-y-1">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Possible matches</div>
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{t("Possible matches", "हो सकती है")}</div>
               {fromCatalog.map((c) => (
                 <CandidateButton key={c.productId} candidate={c} onPick={setPending} />
               ))}
@@ -203,7 +213,7 @@ export function IdentifyPicker({ candidates, onConfirm, busy = false }: Identify
             onClick={() => setNotSure(true)}
             className="text-xs font-medium text-amber-300 underline underline-offset-2 hover:text-amber-200"
           >
-            I'm not sure which medicine this is
+            {t("I'm not sure which medicine this is", "मुझे पक्का नहीं पता कि यह कौन सी दवा है")}
           </button>
         </>
       )}

@@ -1,7 +1,7 @@
 {
-  "name": "MATRAGATE Safety Double-Check",
-  "short_name": "MATRAGATE",
-  "description": "Fail-closed pediatric winter medicine safety double-check tool (not medical advice).",
+  "name": "Doosri Nazar",
+  "short_name": "Doosri Nazar",
+  "description": "A second look at your child's medicine dose (not medical advice).",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0B1120",

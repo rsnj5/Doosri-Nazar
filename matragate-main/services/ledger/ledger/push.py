@@ -45,7 +45,11 @@ def validate_subscription(raw: Any) -> dict[str, Any]:
     return {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}}
 
 
-def _record(family_id: str, user_id: str, subscription: dict[str, Any], now: int) -> dict[str, Any]:
+def _language(value: Any) -> str:
+    return "hi" if value == "hi" else "en"
+
+
+def _record(family_id: str, user_id: str, subscription: dict[str, Any], now: int, language: str = "en") -> dict[str, Any]:
     return {
         "subscriptionId": subscription_id_for(subscription["endpoint"]),
         "familyId": str(family_id),
@@ -54,6 +58,7 @@ def _record(family_id: str, user_id: str, subscription: dict[str, Any], now: int
         "p256dh": subscription["keys"]["p256dh"],
         "auth": subscription["keys"]["auth"],
         "createdAtEpochSec": int(now),
+        "language": _language(language),
     }
 
 
@@ -66,12 +71,17 @@ class DynamoPushMixin:
     table_name: str
 
     def save_push_subscription(
-        self, family_id: str, user_id: str, subscription: dict[str, Any], now_epoch_sec: int | None = None
+        self,
+        family_id: str,
+        user_id: str,
+        subscription: dict[str, Any],
+        now_epoch_sec: int | None = None,
+        language: str = "en",
     ) -> dict[str, Any]:
         from .client import _serialize_item
 
         now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
-        record = _record(family_id, user_id, validate_subscription(subscription), now)
+        record = _record(family_id, user_id, validate_subscription(subscription), now, language)
         existing = {s["subscriptionId"] for s in self.list_push_subscriptions(family_id)}
         if record["subscriptionId"] not in existing and len(existing) >= MAX_SUBSCRIPTIONS_PER_FAMILY:
             raise PushSubscriptionError("Too many phones are subscribed for this family")
@@ -91,7 +101,10 @@ class DynamoPushMixin:
     def list_push_subscriptions(self, family_id: str) -> list[dict[str, Any]]:
         items = self._query_prefix(f"FAMILY#{family_id}", "PUSHSUB#")  # type: ignore[attr-defined]
         return [
-            {k: item[k] for k in ("subscriptionId", "familyId", "userId", "endpoint", "p256dh", "auth")}
+            {
+                **{k: item[k] for k in ("subscriptionId", "familyId", "userId", "endpoint", "p256dh", "auth")},
+                "language": _language(item.get("language")),
+            }
             for item in items
         ]
 
@@ -119,10 +132,15 @@ class InMemoryPushMixin:
         return self._push_subs
 
     def save_push_subscription(
-        self, family_id: str, user_id: str, subscription: dict[str, Any], now_epoch_sec: int | None = None
+        self,
+        family_id: str,
+        user_id: str,
+        subscription: dict[str, Any],
+        now_epoch_sec: int | None = None,
+        language: str = "en",
     ) -> dict[str, Any]:
         now = int(now_epoch_sec) if now_epoch_sec is not None else int(time.time())
-        record = _record(family_id, user_id, validate_subscription(subscription), now)
+        record = _record(family_id, user_id, validate_subscription(subscription), now, language)
         with self._lock:
             subs = self._push_state().setdefault(str(family_id), {})
             if record["subscriptionId"] not in subs and len(subs) >= MAX_SUBSCRIPTIONS_PER_FAMILY:
@@ -133,7 +151,10 @@ class InMemoryPushMixin:
     def list_push_subscriptions(self, family_id: str) -> list[dict[str, Any]]:
         with self._lock:
             return [
-                {k: r[k] for k in ("subscriptionId", "familyId", "userId", "endpoint", "p256dh", "auth")}
+                {
+                    **{k: r[k] for k in ("subscriptionId", "familyId", "userId", "endpoint", "p256dh", "auth")},
+                    "language": _language(r.get("language")),
+                }
                 for r in self._push_state().get(str(family_id), {}).values()
             ]
 

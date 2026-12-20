@@ -1,4 +1,4 @@
-/* MatraGate service worker: shows next-dose reminder pushes (REQ-16).
+/* Doosri Nazar service worker: shows next-dose reminder pushes (REQ-16).
  * It does not cache pages or API answers, so a dose check never runs on stale data. */
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -13,7 +13,7 @@ self.addEventListener("push", (event) => {
   const title = data.title || "Next dose reminder";
   event.waitUntil(
     self.registration.showNotification(title, {
-      body: data.body || "A dose reminder is due. Open MatraGate: it checks the dose again before you log it.",
+      body: data.body || "A dose reminder is due. Open Doosri Nazar before you give it.",
       tag: data.tag || "matragate-reminder",
       renotify: true,
       requireInteraction: true,

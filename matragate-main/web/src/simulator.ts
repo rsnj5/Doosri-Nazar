@@ -537,11 +537,10 @@ export class LocalMatraGateSimulator {
   }
 
   reset(familyId = "fam-home", childId = "child-1"): void {
-    const key = this.childKey(familyId, childId);
-    this.children.delete(key);
-    this.stateVersions.delete(key);
-    this.doses.delete(key);
-    this.reminders.delete(key);
+    // Every child of the family (a test may have added a second one).
+    for (const map of [this.children, this.stateVersions, this.doses, this.reminders] as Map<string, unknown>[]) {
+      for (const key of [...map.keys()]) if (key.startsWith(`${familyId}::`)) map.delete(key);
+    }
     this.cabinets.delete(familyId);
     this.idempotencyKeys.clear();
     this.tokens.clear();

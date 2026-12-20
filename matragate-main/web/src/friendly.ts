@@ -5,47 +5,53 @@
 import { ApiCommitError } from "./api";
 import type { EvaluateResponse, LanguageCode } from "./types";
 
-const ERROR_TEXT: Record<string, string> = {
-  CEDAR_AUTHORIZATION_DENIED: "This dose can no longer be logged. Check it again before giving it.",
-  DUPLICATE_IDEMPOTENCY_KEY: "This dose was already logged.",
-  DOSE_NOT_LOGGED: "The dose was not logged. Check it again.",
-  INVALID_AMOUNT: "Enter an amount greater than zero.",
-  INVALID_DUE_AT: "Pick a valid time.",
-  INVALID_EXPIRY: "Enter the expiry as month and year.",
-  INVALID_STOCK: "Enter how much is left as a number.",
-  DUPLICATE_CAREGIVER_WINDOW: "This dose was already logged a moment ago, so it was not logged twice.",
-  DUPLICATE_CAREGIVER_RACE: "Your partner logged this dose at the same moment, so it was logged only once.",
-  EVAL_TOKEN_EXPIRED: "That check is too old. Check the dose again before giving it.",
-  INVALID_EVAL_TOKEN: "That check is no longer valid. Check the dose again.",
-  KILL_SWITCH_ACTIVE: "Dose checks are paused right now. Ask a doctor or pharmacist.",
-  UNVERIFIABLE_LABEL: "The label could not be read clearly. Photograph the side that lists what each ml or tablet contains.",
-  UNIT_MISMATCH: "That unit doesn't fit this medicine. Use ml for syrups and drops, tablets for tablets.",
-  TOO_EARLY: "That is earlier than the medicine allows. Pick a later time.",
-  MEDICINE_REQUIRED: "Choose a saved medicine for the reminder.",
-  PROFILE_NOT_SET: "Add your child's age and weight first.",
-  REMINDER_NOT_SAFE: "That dose wouldn't be safe at that time.",
-  REMINDER_CLASH: "That is too close to another reminder.",
-  NOT_SAFE_NOW: "Something changed since this reminder was set. Don't give it now.",
-  MEDICINE_REMOVED: "This medicine was removed from your medicines at home. Check the dose with a photo instead.",
-  ALREADY_RESOLVED: "That reminder was already marked by someone else.",
-  INVITE_INVALID: "That invite code doesn't work. It may have been used or expired. Ask for a new one.",
-  NOT_A_FAMILY_MEMBER: "You are not part of this family yet. Ask your partner for an invite.",
-  UNAUTHENTICATED: "Please sign in again.",
-  MEMBERSHIP_UNAVAILABLE: "Couldn't reach the server. Check your internet and try again.",
-  PUSH_UNAVAILABLE: "Notifications aren't available right now.",
-  NOT_FOUND: "That item no longer exists.",
+const ERROR_TEXT: Record<string, { en: string; hi: string }> = {
+  CEDAR_AUTHORIZATION_DENIED: { en: "This dose can no longer be logged. Check it again before giving it.", hi: "यह खुराक अब दर्ज नहीं हो सकती। देने से पहले फिर से जांचें।" },
+  DUPLICATE_IDEMPOTENCY_KEY: { en: "This dose was already logged.", hi: "यह खुराक पहले ही दर्ज हो चुकी है।" },
+  DOSE_NOT_LOGGED: { en: "The dose was not logged. Check it again.", hi: "खुराक दर्ज नहीं हुई। फिर से जांचें।" },
+  INVALID_AMOUNT: { en: "Enter an amount greater than zero.", hi: "शून्य से ज़्यादा मात्रा लिखें।" },
+  INVALID_DUE_AT: { en: "Pick a valid time.", hi: "सही समय चुनें।" },
+  INVALID_EXPIRY: { en: "Enter the expiry as month and year.", hi: "एक्सपायरी महीना और साल में लिखें।" },
+  INVALID_STOCK: { en: "Enter how much is left as a number.", hi: "कितनी बची है, अंकों में लिखें।" },
+  DUPLICATE_CAREGIVER_WINDOW: { en: "This dose was already logged a moment ago, so it was not logged twice.", hi: "यह खुराक अभी-अभी दर्ज हुई है, इसलिए दोबारा दर्ज नहीं की गई।" },
+  DUPLICATE_CAREGIVER_RACE: { en: "Your partner logged this dose at the same moment, so it was logged only once.", hi: "आपके साथी ने उसी समय यह खुराक दर्ज की, इसलिए यह एक ही बार दर्ज हुई।" },
+  EVAL_TOKEN_EXPIRED: { en: "That check is too old. Check the dose again before giving it.", hi: "यह जांच पुरानी हो गई है। देने से पहले खुराक फिर से जांचें।" },
+  INVALID_EVAL_TOKEN: { en: "That check is no longer valid. Check the dose again.", hi: "यह जांच अब मान्य नहीं है। खुराक फिर से जांचें।" },
+  KILL_SWITCH_ACTIVE: { en: "Dose checks are paused right now. Ask a doctor or pharmacist.", hi: "खुराक जांच अभी रुकी हुई है। डॉक्टर या फार्मासिस्ट से पूछें।" },
+  UNVERIFIABLE_LABEL: { en: "The label could not be read clearly. Photograph the side that lists what each ml or tablet contains.", hi: "लेबल साफ़ नहीं पढ़ा जा सका। वह हिस्सा फ़ोटो करें जहाँ लिखा है कि हर मि.ली. या गोली में क्या है।" },
+  UNIT_MISMATCH: { en: "That unit doesn't fit this medicine. Use ml for syrups and drops, tablets for tablets.", hi: "यह इकाई इस दवा के लिए सही नहीं है। सिरप और ड्रॉप्स के लिए मि.ली., गोलियों के लिए गोली चुनें।" },
+  TOO_EARLY: { en: "That is too soon after the last dose.", hi: "यह पिछली खुराक के बहुत जल्दी बाद है।" },
+  MEDICINE_REQUIRED: { en: "Choose a saved medicine for the reminder.", hi: "रिमाइंडर के लिए घर में रखी कोई दवा चुनें।" },
+  PROFILE_NOT_SET: { en: "Add your child's age and weight first.", hi: "पहले बच्चे की उम्र और वज़न जोड़ें।" },
+  REMINDER_NOT_SAFE: { en: "That dose wouldn't be safe at that time.", hi: "उस समय यह खुराक सुरक्षित नहीं होगी।" },
+  REMINDER_CLASH: { en: "That is too close to another reminder.", hi: "यह दूसरे रिमाइंडर के बहुत पास है।" },
+  NOT_SAFE_NOW: { en: "Don't give this dose now.", hi: "यह खुराक अभी न दें।" },
+  MEDICINE_REMOVED: { en: "This medicine was removed from your medicines at home. Check the dose with a photo instead.", hi: "यह दवा घर की दवाओं से हटा दी गई है। फ़ोटो से खुराक जांचें।" },
+  ALREADY_RESOLVED: { en: "That reminder was already marked by someone else.", hi: "यह रिमाइंडर किसी और ने पहले ही दर्ज कर दिया है।" },
+  INVITE_INVALID: { en: "That invite code doesn't work. It may have been used or expired. Ask for a new one.", hi: "यह आमंत्रण कोड काम नहीं कर रहा। शायद इस्तेमाल हो चुका है या पुराना हो गया है। नया कोड मांगें।" },
+  NOT_A_FAMILY_MEMBER: { en: "You are not part of this family yet. Ask your partner for an invite.", hi: "आप अभी इस परिवार में नहीं हैं। अपने साथी से आमंत्रण मांगें।" },
+  UNAUTHENTICATED: { en: "Please sign in again.", hi: "कृपया फिर से साइन इन करें।" },
+  MEMBERSHIP_UNAVAILABLE: { en: "Couldn't reach the server. Check your internet and try again.", hi: "सर्वर से जुड़ नहीं पाए। इंटरनेट देखें और फिर कोशिश करें।" },
+  PUSH_UNAVAILABLE: { en: "Notifications aren't available right now.", hi: "सूचनाएँ अभी उपलब्ध नहीं हैं।" },
+  NOT_FOUND: { en: "That item no longer exists.", hi: "यह चीज़ अब मौजूद नहीं है।" },
 };
 
-/** A short, friendly sentence for any error thrown by the API layer. */
-export function friendlyError(err: unknown, fallback = "Something went wrong. Please try again."): string {
+const OFFLINE = { en: "Couldn't reach the server. Check your internet and try again.", hi: "सर्वर से जुड़ नहीं पाए। इंटरनेट देखें और फिर कोशिश करें।" };
+
+/** A short, friendly sentence for any error thrown by the API layer, in the parent's language. */
+export function friendlyError(err: unknown, lang: LanguageCode, fallback?: string): string {
+  const fb = fallback ?? (lang === "hi" ? "कुछ गड़बड़ हुई। फिर से कोशिश करें।" : "Something went wrong. Please try again.");
   if (err instanceof ApiCommitError) {
-    if (ERROR_TEXT[err.code]) return ERROR_TEXT[err.code];
-    if (err.status === 409) return "Your partner just logged a dose. Check again before giving anything.";
-    if (err.status === 0 || err.status >= 500) return "Couldn't reach the server. Check your internet and try again.";
-    return fallback;
+    if (ERROR_TEXT[err.code]) return ERROR_TEXT[err.code][lang];
+    if (err.status === 409)
+      return lang === "hi"
+        ? "आपके साथी ने अभी एक खुराक दर्ज की है। कुछ भी देने से पहले फिर से जांचें।"
+        : "Your partner just logged a dose. Check again before giving anything.";
+    if (err.status === 0 || err.status >= 500) return OFFLINE[lang];
+    return fb;
   }
-  if (err instanceof TypeError) return "Couldn't reach the server. Check your internet and try again.";
-  return fallback;
+  if (err instanceof TypeError) return OFFLINE[lang];
+  return fb;
 }
 
 export type VerdictKind = "safe" | "stop" | "unreadable" | "not_checked" | "paused";
@@ -84,15 +90,36 @@ export function plainExplanation(text: string): string {
     .trim();
 }
 
-export function formatAge(ageMonths: number): string {
+export function formatAge(ageMonths: number, lang: LanguageCode = "en"): string {
   const years = Math.floor(ageMonths / 12);
   const months = ageMonths % 12;
+  if (lang === "hi") {
+    if (years === 0) return `${months} महीने`;
+    if (months === 0) return `${years} साल`;
+    return `${years} साल ${months} महीने`;
+  }
   if (years === 0) return `${months} month${months === 1 ? "" : "s"}`;
   if (months === 0) return `${years} year${years === 1 ? "" : "s"}`;
   return `${years} yr ${months} mo`;
 }
 
-export function prettyIngredient(name: string): string {
+const INGREDIENT_HI: Record<string, string> = {
+  paracetamol: "पैरासिटामोल",
+  acetaminophen: "पैरासिटामोल",
+  ibuprofen: "आइबुप्रोफेन",
+  cetirizine: "सेटिरिज़िन",
+  levocetirizine: "लेवोसेटिरिज़िन",
+  chlorpheniramine: "क्लोरफेनिरामिन",
+  chlorphenamine: "क्लोरफेनिरामिन",
+  phenylephrine: "फिनाइलेफ्रिन",
+  ambroxol: "एम्ब्रोक्सोल",
+  bromhexine: "ब्रोमहेक्सिन",
+  salbutamol: "सालबुटामोल",
+  albuterol: "सालबुटामोल",
+};
+
+export function prettyIngredient(name: string, lang: LanguageCode = "en"): string {
+  if (lang === "hi" && INGREDIENT_HI[name.toLowerCase()]) return INGREDIENT_HI[name.toLowerCase()];
   const s = name.replace(/_/g, " ");
   return s.charAt(0).toUpperCase() + s.slice(1);
 }

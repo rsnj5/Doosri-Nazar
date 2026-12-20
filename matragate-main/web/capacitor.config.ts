@@ -2,7 +2,7 @@ import type { CapacitorConfig } from "@capacitor/cli";
 
 const config: CapacitorConfig = {
   appId: "com.matragate.app",
-  appName: "MatraGate",
+  appName: "Doosri Nazar",
   webDir: "dist",
   android: {
     // Photos of labels are read with the phone camera; nothing else needs native code.

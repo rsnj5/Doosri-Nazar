@@ -53,7 +53,7 @@ describe("phone notifications for reminders (REQ-16)", () => {
     expect((subscribeOptions?.applicationServerKey as Uint8Array).length).toBe(65);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://api.example.test/v1/families/fam-1/push-subscriptions");
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ subscription: subJson });
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ subscription: subJson, language: "en" });
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe("Bearer id-token-1");
     expect(JSON.parse(localStorage.getItem("matragate.push.v1")!)).toEqual({ familyId: "fam-1", subscriptionId: "a".repeat(32) });
   });

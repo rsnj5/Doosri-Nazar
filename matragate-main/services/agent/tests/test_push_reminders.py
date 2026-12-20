@@ -120,6 +120,23 @@ def test_reminder_creates_one_time_schedule_and_resolve_cancels_it(ledger: Any, 
         assert push.schedule_name(rem["reminderId"]) not in names
 
 
+def test_each_phone_gets_the_reminder_in_its_own_language(ledger: Any) -> None:
+    rem = ledger.create_reminder(FAM, CHILD, {
+        "dueEpochSec": NOW + 3600, "displayName": "Calpol 250", "proposedAmount": 5,
+        "proposedUnit": "ml", "createdBy": "Mom",
+    }, now_epoch_sec=NOW)
+    ledger.save_push_subscription(FAM, "mom-sub", SUB, language="hi")
+    english = {"endpoint": "https://fcm.googleapis.com/fcm/send/dad", "keys": {"p256dh": "k", "auth": "a"}}
+    ledger.save_push_subscription(FAM, "dad-sub", english)
+
+    delivered: dict[str, dict] = {}
+    push.deliver_reminder(ledger, FAM, CHILD, rem["reminderId"], lambda sub, msg: delivered.update({sub["userId"]: msg}))
+    hindi = delivered["mom-sub"]["title"] + delivered["mom-sub"]["body"]
+    assert "खुराक" in hindi and "मि.ली." in hindi
+    assert not any(word in hindi for word in ("due", "Open", "dose", "ml "))
+    assert delivered["dad-sub"]["body"] == "Calpol 250 5 ml is due. Open Doosri Nazar before you give it."
+
+
 def test_sender_skips_resolved_reminders_and_drops_dead_phones(ledger: Any) -> None:
     rem = ledger.create_reminder(FAM, CHILD, {
         "dueEpochSec": NOW + 3600, "displayName": "Calpol 250", "proposedAmount": 5,
@@ -141,7 +158,7 @@ def test_sender_skips_resolved_reminders_and_drops_dead_phones(ledger: Any) -> N
     assert [e for e, _ in delivered] == [ENDPOINT]
     message = delivered[0][1]
     assert "Calpol 250 5 ml is due" in message["body"]
-    assert "checks the dose again" in message["body"]
+    assert "Doosri Nazar" in message["body"]
     assert [s["endpoint"] for s in ledger.list_push_subscriptions(FAM)] == [ENDPOINT]
 
     ledger.resolve_reminder(FAM, CHILD, rem["reminderId"], status="skipped", caregiver_id="Dad", now_epoch_sec=NOW + 60)
