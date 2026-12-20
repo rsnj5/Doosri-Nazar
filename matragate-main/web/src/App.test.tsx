@@ -14,10 +14,18 @@ describe("Doosri Nazar app", () => {
     await localSimulator.upsertChildProfile("fam-home", "child-1", { name: "Riya", ageMonths: 28, weightKg: 13 });
   }
 
+  async function goTo(section: RegExp) {
+    const nav = await screen.findByRole("navigation", { name: /Sections|हिस्से/ });
+    fireEvent.click(within(nav).getByRole("button", { name: section }));
+  }
+
   async function checkFromHome(productName: RegExp, amount: string) {
+    await goTo(/Medicines/);
     const card = (await screen.findByText(productName, { selector: "h3" }, { timeout: 2000 })).closest("div.flex.flex-col") as HTMLElement;
     fireEvent.click(within(card).getByRole("button", { name: /Check a dose/i }));
     await screen.findByRole("region", { name: "Safety Verdict" }).catch(() => screen.findByLabelText("Safety Verdict"));
+    // The result has the screen to itself; "Check another dose" brings the form back with the same medicine.
+    fireEvent.click(screen.getByRole("button", { name: /Check another dose/ }));
     fireEvent.change(screen.getByLabelText("How much will you give?"), { target: { value: amount } });
     fireEvent.click(screen.getByRole("button", { name: /Check this dose/i }));
   }
@@ -44,6 +52,7 @@ describe("Doosri Nazar app", () => {
     await screen.findByText(/Check a dose before giving it/);
     expect(screen.getByRole("heading", { name: "Riya" })).toBeInTheDocument();
     expect(screen.getByText(/2 yr 4 mo · 13 kg/)).toBeInTheDocument();
+    await goTo(/Medicines/);
     expect(screen.getByText(/No medicines saved yet/)).toBeInTheDocument();
     for (const technical of [/AWS/, /Cedar/, /SymCC/, /Textract/, /LOCAL SIMULATOR/, /Simulate/, /Demo/]) {
       expect(screen.queryByText(technical)).not.toBeInTheDocument();
@@ -55,6 +64,7 @@ describe("Doosri Nazar app", () => {
     await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_drops_100", addedBy: "Mom" });
     await localSimulator.addCabinetItem("fam-home", { catalogProductId: "cpm_pe_pcm_cold_syrup", addedBy: "Mom" });
     render(<App />);
+    await goTo(/Medicines/);
     const region = await screen.findByRole("region", { name: "Warnings about medicines at home" });
     expect(region.textContent?.length).toBeGreaterThan(20);
     expect(screen.queryByText("CONCENTRATION_MIXUP_RISK")).not.toBeInTheDocument();
@@ -173,6 +183,7 @@ describe("Doosri Nazar app", () => {
   it("medicine picked from the list is marked so; stock drops after a logged dose", async () => {
     await setUpChild();
     render(<App />);
+    await goTo(/Medicines/);
     await screen.findByText("Scan a medicine");
 
     fireEvent.click(screen.getByText("Choose from list"));
@@ -305,6 +316,7 @@ describe("Doosri Nazar app", () => {
     fireEvent.click(within(offer).getByRole("button", { name: "Set reminder" }));
     // Just the time: nothing else to read.
     expect(await screen.findByText(/^Reminder set for [^.]+\.$/)).toBeInTheDocument();
+    await goTo(/Reminders/);
     const panel = screen.getByRole("region", { name: "Dose reminders" });
     await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
 
@@ -338,6 +350,8 @@ describe("Doosri Nazar app", () => {
     expect(within(math).getByRole("link", { name: /American Academy of Pediatrics/ })).toBeInTheDocument();
     expect(math).not.toHaveTextContent(/Limit for one dose/);
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
+    await screen.findByText(/^Reminder set for [^.]+\.$/);
+    await goTo(/Reminders/);
     const panel = screen.getByRole("region", { name: "Dose reminders" });
     await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
 
@@ -370,6 +384,7 @@ describe("Doosri Nazar app", () => {
       await setUpChild();
       await localSimulator.addCabinetItem("fam-home", { catalogProductId: "calpol_paediatric_syrup_120", addedBy: "Mom" });
       render(<App />);
+      await goTo(/दवाइयाँ/);
       const card = (await screen.findByText(/Calpol Paediatric Suspension/i, { selector: "h3" })).closest("div.flex.flex-col") as HTMLElement;
       fireEvent.click(within(card).getByRole("button", { name: /खुराक जांचें/ }));
       await screen.findByText("देना ठीक है");
@@ -378,6 +393,7 @@ describe("Doosri Nazar app", () => {
       await waitFor(() => expect(within(offer).getByRole("button", { name: /^सबसे पहले/ })).toHaveClass("chip-on"));
       fireEvent.click(within(offer).getByRole("button", { name: "रिमाइंडर लगाएँ" }));
       await screen.findByText(/^रिमाइंडर .+ के लिए लग गया।$/);
+      await goTo(/रिमाइंडर/);
       const panel = screen.getByRole("region", { name: "खुराक रिमाइंडर" });
       fireEvent.click(await within(panel).findByRole("button", { name: "दे दी" }));
       expect(await within(panel).findByRole("alert")).toHaveTextContent(/^अभी यह खुराक देना जल्दी है। इसे .+ से दे सकते हैं।$/);

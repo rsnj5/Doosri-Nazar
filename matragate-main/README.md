@@ -10,6 +10,7 @@ Built for **WeMakeDevs × AWS Winter Hacks**. Runs serverless on AWS in Mumbai (
 
 ## Features
 
+- **Three tabs:** **Check** (child, dose check and result), **Reminders** and **Medicines**. A result gets the screen to itself; Invite and Log out sit in the ⋯ menu.
 - **Dose check:** photograph the label, enter the amount (ml, drops, tablets or half a tablet) and get **OK to give** or **Don't give this dose** with the reason in plain words.
 - **How was this checked?** Every overdose or too-soon refusal has a panel showing the child's weight and age, the calculation (for example `15 mg × 13 kg = 195 mg`), the last dose and minimum gap, and links to the published source of each limit.
 - **When the photo can't be verified:** a cut strip or blurry photo often doesn't show the salt and mg, so the app doesn't guess. A "Which medicine is this?" list pops up with the closest matches, the parent's saved medicines first. If the parent is sure a match is the same as their box, they pick it and the dose is checked as usual. The result is marked "picked from the list" (ADR-0006).
