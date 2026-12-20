@@ -125,6 +125,6 @@ Without `VITE_API_BASE_URL`, the web app runs an offline simulator with no sign-
 
 ## AI tooling and license
 
-Built with Spec-Driven Development (`AGENTS.md`, `specs/`), with AI coding agents (Antigravity and Claude Code) helping with scaffolding, tests and CDK code. Everything is checked by `./scripts/verify.sh`, the SymCC proofs, cdk-nag and automated tests.
+Built with Spec-Driven Development (`AGENTS.md`, `specs/`), with AI coding agents (Claude Code) helping with scaffolding, tests and CDK code. Everything is checked by `./scripts/verify.sh`, the SymCC proofs, cdk-nag and automated tests.
 
 Released under the [MIT License](LICENSE).
