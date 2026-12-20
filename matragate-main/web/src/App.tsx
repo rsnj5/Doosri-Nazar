@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, BellRing, Package, ShieldCheck } from "lucide-react";
 import {
   addCabinetItem,
   candidatesFromError,
@@ -19,7 +20,7 @@ import {
 import { AUTH_ENABLED, currentEmail } from "./auth";
 import { AuthGate } from "./components/AuthGate";
 import { ChildLedgerBar } from "./components/ChildLedgerBar";
-import { DisclaimerBar } from "./components/DisclaimerBar";
+import { DisclaimerBar, SafetyNote } from "./components/DisclaimerBar";
 import { MedicineCabinetStrip } from "./components/MedicineCabinetStrip";
 import { IdentifyPicker, type PickedProduct } from "./components/IdentifyPicker";
 import { ReminderPanel } from "./components/ReminderPanel";
@@ -220,6 +221,8 @@ function FamilyApp({
   const [offerOpen, setOfferOpen] = useState(false);
   const [offerDismissed, setOfferDismissed] = useState(false);
   const [offerDone, setOfferDone] = useState<string | null>(null);
+  const [tab, setTab] = useState<"check" | "reminders" | "medicines">("check");
+  const [showResult, setShowResult] = useState(false);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [alertState, setAlertState] = useState<AlertState>("unsupported");
@@ -230,6 +233,7 @@ function FamilyApp({
     setChildIdState(id);
     setLedger(null);
     setEvaluation(null);
+    setShowResult(false);
     setCommittedDoseId(null);
     setCommitError(null);
     setImageBase64(null);
@@ -402,6 +406,7 @@ function FamilyApp({
       try {
         const res = await evaluateDose(req);
         setEvaluation(res);
+        setShowResult(true);
       } catch (err) {
         setCommitError(friendlyError(err, lang, tr(lang, "Couldn't check this dose. Try again.", "खुराक की जांच नहीं हो पाई। फिर से कोशिश करें।")));
       } finally {
@@ -576,11 +581,9 @@ function FamilyApp({
     setImagePreview(null);
     setProposedAmount(String(amount));
     setProposedUnit(unit);
+    setTab("check");
     void runEvaluation({ cabinetProductId: item.productId, imgB64: null, amount, unit });
-    if (typeof document !== "undefined") {
-      const el = document.getElementById("check-section");
-      if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    if (typeof document !== "undefined" && document.scrollingElement) document.scrollingElement.scrollTop = 0;
   };
 
   const handleLanguageChange = (nextLang: LanguageCode) => {
@@ -647,9 +650,18 @@ function FamilyApp({
       ? tr(language, "Remind me when it's OK to give", "जब देना ठीक हो, तब याद दिलाएँ")
       : tr(language, "Remind me to give it later", "बाद में देने के लिए याद दिलाएँ");
 
+  const pendingCount = (ledger?.reminders ?? []).filter((r) => r.status === "pending").length;
+  const resultOpen = Boolean(evaluation) && showResult;
+  const ready = profileReady && Boolean(ledger);
+  const TABS = [
+    { id: "check" as const, label: tr(language, "Check", "जांच"), Icon: ShieldCheck, badge: 0 },
+    { id: "reminders" as const, label: tr(language, "Reminders", "रिमाइंडर"), Icon: BellRing, badge: pendingCount },
+    { id: "medicines" as const, label: tr(language, "Medicines", "दवाइयाँ"), Icon: Package, badge: cabinet?.hazards.length ?? 0 },
+  ];
+
   return (
     <LanguageProvider lang={language}>
-    <div className="min-h-screen text-slate-100 pb-[calc(3rem+env(safe-area-inset-bottom))]">
+    <div className="min-h-screen text-slate-100 pb-[calc(6rem+env(safe-area-inset-bottom))]">
       <DisclaimerBar
         language={language}
         onLanguageChange={handleLanguageChange}
@@ -659,7 +671,7 @@ function FamilyApp({
         checksPaused={health?.killSwitchActive ?? false}
       />
 
-      <main className="mx-auto max-w-3xl px-4 pt-5 space-y-5">
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
         {loadError && (
           <p role="status" className="notice border-amber-400/40 bg-amber-500/10 text-amber-100">
             {tr(language, "Can't reach the server. Check your internet connection; we'll keep trying.", "सर्वर से जुड़ नहीं पा रहे। इंटरनेट देखें; हम कोशिश करते रहेंगे।")}
@@ -671,116 +683,165 @@ function FamilyApp({
           </p>
         )}
 
-        <ChildLedgerBar
-          kids={kids}
-          selectedChildId={CHILD_ID}
-          ledger={ledger}
-          onSelect={selectChild}
-          onSaveChild={handleSaveChild}
-        />
+        {(!ready || tab === "check") && (
+          <ChildLedgerBar
+            kids={kids}
+            selectedChildId={CHILD_ID}
+            ledger={ledger}
+            onSelect={selectChild}
+            onSaveChild={handleSaveChild}
+          />
+        )}
 
-        {profileReady && ledger && (
+        {ready && ledger && tab === "check" && (
           <>
-            <div id="check-section">
-              <ScanCheckForm
-                caregiverId={caregiverId}
-                onCaregiverChange={setCaregiverId}
-                imagePreview={imagePreview}
-                onImageSelected={(b64, preview) => {
-                  setImageBase64(b64);
-                  setImagePreview(preview);
-                  lastEvalInput.current = null;
-                }}
-                onClearImage={() => {
-                  setImageBase64(null);
-                  setImagePreview(null);
-                }}
-                proposedAmount={proposedAmount}
-                onProposedAmountChange={setProposedAmount}
-                proposedUnit={proposedUnit}
-                onProposedUnitChange={setProposedUnit}
-                loading={evaluating}
-                canSubmit={canSubmit}
-                onSubmitEvaluate={() => void runEvaluation({ reuseLastIdentification: true })}
-              />
-            </div>
+            {!resultOpen && (
+              <div id="check-section">
+                <ScanCheckForm
+                  caregiverId={caregiverId}
+                  onCaregiverChange={setCaregiverId}
+                  imagePreview={imagePreview}
+                  onImageSelected={(b64, preview) => {
+                    setImageBase64(b64);
+                    setImagePreview(preview);
+                    lastEvalInput.current = null;
+                  }}
+                  onClearImage={() => {
+                    setImageBase64(null);
+                    setImagePreview(null);
+                  }}
+                  proposedAmount={proposedAmount}
+                  onProposedAmountChange={setProposedAmount}
+                  proposedUnit={proposedUnit}
+                  onProposedUnitChange={setProposedUnit}
+                  loading={evaluating}
+                  canSubmit={canSubmit}
+                  onSubmitEvaluate={() => void runEvaluation({ reuseLastIdentification: true })}
+                />
+              </div>
+            )}
 
-            {commitError && !evaluation && (
+            {commitError && !resultOpen && (
               <p role="alert" className="notice border-rose-400/40 bg-rose-500/10 text-rose-100">
                 {commitError}
               </p>
             )}
 
-            {evaluation && (
-              <VerdictCard
-                evaluation={evaluation}
-                committing={committing}
-                committedDoseId={committedDoseId}
-                commitError={commitError}
-                onConfirmAndLog={handleConfirmAndLog}
-                onAddToCabinet={handleAddOfferToCabinet}
-                addedToCabinet={addedToCabinet}
-                childName={childName}
-              >
-                {showOffer && (
-                  <ReminderComposer
-                    key={`${evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}-${committedDoseId ?? ""}`}
-                    title={offerTitle}
-                    medicineName={evaluation.extraction.brandName}
-                    unit={evaluation.extraction.formulation === "tablet" ? "tablet" : "ml"}
-                    defaultAmount={parseFloat(proposedAmount) || 1}
-                    earliestMs={offerEarliest}
-                    onSubmit={reminderFromVerdict}
-                    onDismiss={() => setOfferDismissed(true)}
+            {resultOpen && evaluation && (
+              <>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-teal-200"
+                  onClick={() => setShowResult(false)}
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  {tr(language, "Check another dose", "दूसरी खुराक जांचें")}
+                </button>
+                <VerdictCard
+                  evaluation={evaluation}
+                  committing={committing}
+                  committedDoseId={committedDoseId}
+                  commitError={commitError}
+                  onConfirmAndLog={handleConfirmAndLog}
+                  onAddToCabinet={handleAddOfferToCabinet}
+                  addedToCabinet={addedToCabinet}
+                  childName={childName}
+                >
+                  {showOffer && (
+                    <ReminderComposer
+                      key={`${evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}-${committedDoseId ?? ""}`}
+                      title={offerTitle}
+                      medicineName={evaluation.extraction.brandName}
+                      unit={evaluation.extraction.formulation === "tablet" ? "tablet" : "ml"}
+                      defaultAmount={parseFloat(proposedAmount) || 1}
+                      earliestMs={offerEarliest}
+                      onSubmit={reminderFromVerdict}
+                      onDismiss={() => setOfferDismissed(true)}
+                    />
+                  )}
+                  {canRemind && !showOffer && !offerDone && evaluation.verdict === "ALLOW" && !committedDoseId && (
+                    <button type="button" className="text-xs font-medium text-indigo-200 underline-offset-4 hover:underline" onClick={() => setOfferOpen(true)}>
+                      {tr(language, "Giving it later? Set a reminder instead", "बाद में देंगे? रिमाइंडर लगाएँ")}
+                    </button>
+                  )}
+                  {offerDone && (
+                    <p role="status" className="animate-pop notice border-indigo-300/30 bg-indigo-500/10 text-indigo-100">
+                      {offerDone}
+                    </p>
+                  )}
+                </VerdictCard>
+
+                {evaluation.extraction.identificationSource === "unidentified" && (
+                  <IdentifyPicker
+                    key={evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}
+                    candidates={evaluation.identificationCandidates ?? []}
+                    onConfirm={handlePickIdentified}
+                    busy={evaluating}
                   />
                 )}
-                {canRemind && !showOffer && !offerDone && evaluation.verdict === "ALLOW" && !committedDoseId && (
-                  <button type="button" className="text-xs font-medium text-indigo-200 underline-offset-4 hover:underline" onClick={() => setOfferOpen(true)}>
-                    {tr(language, "Giving it later? Set a reminder instead", "बाद में देंगे? रिमाइंडर लगाएँ")}
-                  </button>
-                )}
-                {offerDone && (
-                  <p role="status" className="animate-pop notice border-indigo-300/30 bg-indigo-500/10 text-indigo-100">
-                    {offerDone}
-                  </p>
-                )}
-              </VerdictCard>
+              </>
             )}
-
-            {evaluation && evaluation.extraction.identificationSource === "unidentified" && (
-              <IdentifyPicker
-                key={evaluation.evalToken ?? evaluation.awsProof.xrayTraceId}
-                candidates={evaluation.identificationCandidates ?? []}
-                onConfirm={handlePickIdentified}
-                busy={evaluating}
-              />
-            )}
-
-            <ReminderPanel
-              ledger={ledger}
-              childName={childName}
-              onGiven={handleReminderGiven}
-              onSkip={handleReminderSkip}
-              onCreateNext={(r, amount, dueIso) =>
-                createCheckedReminder(r.cabinetProductId ?? "", amount, r.proposedUnit, dueIso)
-              }
-              earliestFor={earliestForProduct}
-              pushFamilyId={AUTH_ENABLED && !isNativeApp() ? FAMILY_ID : undefined}
-              alertState={alertState}
-              onEnableAlerts={() => void alertPermission(true).then(setAlertState).then(() => syncAlerts())}
-            />
-
-            <MedicineCabinetStrip
-              cabinet={cabinet}
-              onRemoveBottle={handleRemoveBottle}
-              onCheckFromCabinet={handleCheckFromCabinet}
-              onAddFromCatalog={handleAddFromCatalog}
-              onScanToCabinet={handleScanToCabinet}
-              onUpdateItem={handleUpdateCabinetItem}
-            />
           </>
         )}
+
+        {ready && ledger && tab === "reminders" && (
+          <ReminderPanel
+            ledger={ledger}
+            childName={childName}
+            onGiven={handleReminderGiven}
+            onSkip={handleReminderSkip}
+            onCreateNext={(r, amount, dueIso) =>
+              createCheckedReminder(r.cabinetProductId ?? "", amount, r.proposedUnit, dueIso)
+            }
+            earliestFor={earliestForProduct}
+            pushFamilyId={AUTH_ENABLED && !isNativeApp() ? FAMILY_ID : undefined}
+            alertState={alertState}
+            onEnableAlerts={() => void alertPermission(true).then(setAlertState).then(() => syncAlerts())}
+          />
+        )}
+
+        {ready && tab === "medicines" && (
+          <MedicineCabinetStrip
+            cabinet={cabinet}
+            onRemoveBottle={handleRemoveBottle}
+            onCheckFromCabinet={handleCheckFromCabinet}
+            onAddFromCatalog={handleAddFromCatalog}
+            onScanToCabinet={handleScanToCabinet}
+            onUpdateItem={handleUpdateCabinetItem}
+          />
+        )}
+
+        <SafetyNote language={language} />
       </main>
+
+      {ready && (
+        <nav
+          aria-label={tr(language, "Sections", "हिस्से")}
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-[#070b16]/90 backdrop-blur-xl pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="mx-auto grid max-w-3xl grid-cols-3">
+            {TABS.map(({ id, label, Icon, badge }) => (
+              <button
+                key={id}
+                type="button"
+                aria-current={tab === id ? "page" : undefined}
+                onClick={() => setTab(id)}
+                className={`relative flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium transition ${tab === id ? "text-teal-300" : "text-slate-400"}`}
+              >
+                <span className="relative">
+                  <Icon className="h-5 w-5" aria-hidden="true" />
+                  {badge > 0 && (
+                    <span aria-hidden="true" className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-rose-500 px-1 text-center text-[10px] font-bold leading-4 text-white">
+                      {badge}
+                    </span>
+                  )}
+                </span>
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      )}
     </div>
     </LanguageProvider>
   );

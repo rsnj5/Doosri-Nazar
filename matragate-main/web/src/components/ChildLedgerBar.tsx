@@ -122,6 +122,7 @@ function ChildForm({
 /** The family's children (switch between them, add one) and the selected child's last 24 hours. */
 export function ChildLedgerBar({ kids, selectedChildId, ledger, onSelect, onSaveChild }: ChildLedgerBarProps) {
   const [mode, setMode] = useState<"view" | "edit" | "add">("view");
+  const [showAll, setShowAll] = useState(false);
   const lang = useLang();
   const t = useT();
   const child = ledger?.child;
@@ -160,78 +161,82 @@ export function ChildLedgerBar({ kids, selectedChildId, ledger, onSelect, onSave
   }
 
 
-  return (
-    <section aria-label={t("Your child", "आपका बच्चा")} className="card space-y-4">
-      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label={t("Children", "बच्चे")}>
-        {kids.map((k, i) => {
-          const on = k.childId === selectedChildId;
-          return (
-            <button
-              key={k.childId}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => onSelect(k.childId)}
-              className={`flex shrink-0 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-sm font-medium transition ${
-                on ? "border-white/30 bg-white/15 text-white" : "border-white/10 bg-white/5 text-slate-300"
-              }`}
-            >
-              <Avatar name={k.name} index={i} size="h-7 w-7 text-xs" />
-              {k.name}
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={() => setMode("add")}
-          className="flex shrink-0 items-center gap-1.5 rounded-full border border-dashed border-white/20 px-3.5 py-1 text-sm text-slate-300 hover:bg-white/5"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {t("Add child", "बच्चा जोड़ें")}
-        </button>
-      </div>
+  const latest = ledger.doses[0];
+  const more = Math.max(0, ledger.doses.length - 1);
 
+  return (
+    <section aria-label={t("Your child", "आपका बच्चा")} className="card space-y-3 py-3">
       <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <Avatar name={child.name} index={selectedIndex} size="h-12 w-12 text-lg" />
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight text-white">{child.name}</h2>
+        <div className="flex min-w-0 items-center gap-3">
+          <Avatar name={child.name} index={selectedIndex} size="h-10 w-10 text-base" />
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold tracking-tight text-white">{child.name}</h2>
             <p className="text-xs text-slate-400">
               {formatAge(child.ageMonths, lang)} · {child.weightKg} {t("kg", "किलो")}
             </p>
           </div>
         </div>
-        <button type="button" onClick={() => setMode("edit")} className="btn-small">
-          <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-          {t("Edit", "बदलें")}
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button type="button" onClick={() => setMode("edit")} className="btn-small px-2" aria-label={t("Edit", "बदलें")}>
+            <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button type="button" onClick={() => setMode("add")} className="btn-small px-2" aria-label={t("Add child", "बच्चा जोड़ें")}>
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
+      {kids.length > 1 && (
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1" role="tablist" aria-label={t("Children", "बच्चे")}>
+          {kids.map((k, i) => {
+            const on = k.childId === selectedChildId;
+            return (
+              <button
+                key={k.childId}
+                type="button"
+                role="tab"
+                aria-selected={on}
+                onClick={() => onSelect(k.childId)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full border py-0.5 pl-0.5 pr-3 text-xs font-medium transition ${
+                  on ? "border-white/30 bg-white/15 text-white" : "border-white/10 bg-white/5 text-slate-300"
+                }`}
+              >
+                <Avatar name={k.name} index={i} size="h-6 w-6 text-[10px]" />
+                {k.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
-      <div className="border-t border-white/10 pt-3">
-        <div className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-2">
+      <div className="border-t border-white/10 pt-2.5 text-xs">
+        <div className="flex items-center gap-1.5 font-medium text-slate-400">
           <Clock className="h-3.5 w-3.5" aria-hidden="true" />
           {t("Given in the last 24 hours", "पिछले 24 घंटे में दी गई")}
         </div>
-        {ledger.doses.length > 0 ? (
-          <ul className="space-y-1.5">
-            {ledger.doses.slice(0, 6).map((dose) => (
-              <li key={dose.doseId} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-black/20 px-3 py-2 text-xs">
-                <span className="text-slate-100">
-                  <strong>{dose.displayName}</strong> · {amountText(dose.proposedAmount, dose.proposedUnit, lang)}
-                </span>
-                <span className="text-slate-400">
-                  {clockTime(Date.parse(dose.timestamp), lang)} · {t(`by ${dose.caregiverId}`, `${caregiverName(dose.caregiverId, "hi")} ने दी`)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-xs text-slate-500">
-            {t(
-              "Nothing given yet. Doses you log show up here for your partner too.",
-              "अभी कुछ नहीं दिया। आप जो खुराक दर्ज करेंगे, वह आपके साथी को भी यहाँ दिखेगी।"
+        {latest ? (
+          <>
+            <ul className="mt-1.5 space-y-1">
+              {(showAll ? ledger.doses.slice(0, 6) : [latest]).map((dose) => (
+                <li key={dose.doseId} className="flex flex-wrap items-center justify-between gap-x-2 text-slate-100">
+                  <span>
+                    <strong>{dose.displayName}</strong> · {amountText(dose.proposedAmount, dose.proposedUnit, lang)}
+                  </span>
+                  <span className="text-slate-400">
+                    {clockTime(Date.parse(dose.timestamp), lang)} · {t(`by ${dose.caregiverId}`, `${caregiverName(dose.caregiverId, "hi")} ने दी`)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {more > 0 && (
+              <button type="button" className="mt-1 text-[11px] font-medium text-teal-200" onClick={() => setShowAll((v) => !v)}>
+                {showAll ? t("Show less", "कम दिखाएँ") : t(`+${more} more`, `+${more} और`)}
+              </button>
             )}
+          </>
+        ) : (
+          <p className="mt-1 text-slate-500">
+            {t("Nothing given yet. Logged doses show here for both parents.", "अभी कुछ नहीं दिया। दर्ज खुराक दोनों माता-पिता को यहाँ दिखेगी।")}
           </p>
         )}
       </div>

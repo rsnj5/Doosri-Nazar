@@ -151,27 +151,26 @@ export function VerdictCard({
       {children}
 
       {offer && onAddToCabinet && (
-        <div className="notice border-white/10 bg-white/5 flex flex-wrap items-center justify-between gap-2">
-          <div className="text-slate-300">
-            {t("Save", "")} <strong>{offer.candidate.displayName}</strong> {t("to your medicines at home?", "को घर की दवाओं में सेव करें?")}
-          </div>
-          <button
-            type="button"
-            disabled={adding || addedToCabinet}
-            onClick={async () => {
-              setAdding(true);
-              try {
-                await onAddToCabinet();
-              } finally {
-                setAdding(false);
-              }
-            }}
-            className="btn-small"
-          >
-            <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-            {addedToCabinet ? t("Saved", "सेव हो गई") : adding ? t("Saving...", "सेव हो रही है...") : t("Save", "सेव करें")}
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={adding || addedToCabinet}
+          onClick={async () => {
+            setAdding(true);
+            try {
+              await onAddToCabinet();
+            } finally {
+              setAdding(false);
+            }
+          }}
+          className="flex items-center gap-1.5 text-left text-xs font-medium text-slate-300 underline-offset-4 hover:underline disabled:no-underline disabled:opacity-70"
+        >
+          <PackagePlus className="h-3.5 w-3.5 shrink-0 text-teal-300" aria-hidden="true" />
+          {addedToCabinet
+            ? t(`${offer.candidate.displayName} saved to medicines at home`, `${offer.candidate.displayName} घर की दवाओं में सेव हो गई`)
+            : adding
+              ? t("Saving...", "सेव हो रही है...")
+              : t(`Save ${offer.candidate.displayName} to medicines at home`, `${offer.candidate.displayName} को घर की दवाओं में सेव करें`)}
+        </button>
       )}
 
       {commitError && (
