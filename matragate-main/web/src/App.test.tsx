@@ -67,6 +67,13 @@ describe("Doosri Nazar app", () => {
     await checkFromHome(/Calpol Paediatric Drops/i, "5");
     await screen.findByText("Don't give this dose");
     expect(screen.queryByText("SINGLE_DOSE_EXCEEDED")).not.toBeInTheDocument();
+    // "How was this checked?" shows the math and where the limit comes from.
+    fireEvent.click(screen.getByRole("button", { name: /How was this checked/ }));
+    const math = screen.getByRole("region", { name: "How this dose was checked" });
+    expect(math).toHaveTextContent("13 kg");
+    expect(math).toHaveTextContent("500 mg — more than the limit"); // 5 ml of 100 mg/ml drops
+    expect(math).toHaveTextContent("15 mg × 13 kg = 195 mg");
+    expect(within(math).getAllByRole("link").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /I gave this dose/i })).not.toBeInTheDocument();
   });
 
@@ -323,6 +330,8 @@ describe("Doosri Nazar app", () => {
     await checkFromHome(/Calpol Paediatric Suspension/i, "5");
     await screen.findByText("Don't give this dose");
     await screen.findByText("Remind me when it's OK to give");
+    // Too soon is not "too much": no dose math panel.
+    expect(screen.queryByRole("button", { name: /How was this checked/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     const panel = screen.getByRole("region", { name: "Dose reminders" });
     await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);
