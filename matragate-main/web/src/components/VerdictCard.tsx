@@ -2,6 +2,7 @@ import { AlertOctagon, CheckCircle2, HelpCircle, PackagePlus, PauseCircle, Shiel
 import { useState, type ReactNode } from "react";
 import { speak, stopSpeaking } from "../native";
 import { useT } from "../i18n";
+import { DoseMath } from "./DoseMath";
 import { prettyIngredient, verdictKind, verdictReasons, verdictTitle, type VerdictKind } from "../friendly";
 import type { EvaluateResponse } from "../types";
 
@@ -106,6 +107,8 @@ export function VerdictCard({
           <li key={r}>{r}</li>
         ))}
       </ul>
+
+      <DoseMath evaluation={evaluation} />
 
       {unchecked.length > 0 && (
         <p className="notice border-amber-400/40 bg-amber-500/10 text-amber-100">
