@@ -330,8 +330,13 @@ describe("Doosri Nazar app", () => {
     await checkFromHome(/Calpol Paediatric Suspension/i, "5");
     await screen.findByText("Don't give this dose");
     await screen.findByText("Remind me when it's OK to give");
-    // Too soon is not "too much": no dose math panel.
-    expect(screen.queryByRole("button", { name: /How was this checked/ })).not.toBeInTheDocument();
+    // Too soon: the panel shows the last dose, the minimum gap and when it can be given.
+    fireEvent.click(screen.getByRole("button", { name: /How was this checked/ }));
+    const math = screen.getByRole("region", { name: "How this dose was checked" });
+    expect(math).toHaveTextContent("Minimum gap between doses4 hours");
+    expect(math).toHaveTextContent(/Can be given from/);
+    expect(within(math).getByRole("link", { name: /American Academy of Pediatrics/ })).toBeInTheDocument();
+    expect(math).not.toHaveTextContent(/Limit for one dose/);
     fireEvent.click(screen.getByRole("button", { name: "Set reminder" }));
     const panel = screen.getByRole("region", { name: "Dose reminders" });
     await within(panel).findByText(/Calpol Paediatric Suspension.* · 5 ml/);

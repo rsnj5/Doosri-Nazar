@@ -1,16 +1,17 @@
 import { BookOpen, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
 import { formatAge, prettyIngredient } from "../friendly";
-import { tr } from "../i18n";
+import { clockTime, tr } from "../i18n";
 import type { EvaluateResponse, LanguageCode } from "../types";
 
-/** Refusals that mean "too much medicine": only these get the "How was this checked?" panel. */
+/** Refusals that get the "How was this checked?" panel: too much medicine, or too soon. */
 export const OVERDOSE_REASONS = [
   "SINGLE_DOSE_EXCEEDED",
   "CUMULATIVE_24H_LIMIT",
   "ANTIHISTAMINE_SINGLE_DOSE_EXCEEDED",
   "ANTIHISTAMINE_24H_LIMIT",
 ] as const;
+export const TOO_SOON_REASONS = ["MIN_INTERVAL_VIOLATED", "ANTIHISTAMINE_MIN_INTERVAL"] as const;
 
 interface Source {
   name: { en: string; hi: string };
@@ -64,6 +65,24 @@ const SOURCES: Record<string, Source[]> = {
   ],
 };
 
+const AAP_FEVER: Source = {
+  name: {
+    en: "American Academy of Pediatrics, fever report (AAFP summary): paracetamol every 4–6 hours, ibuprofen every 6–8 hours",
+    hi: "अमेरिकन एकेडमी ऑफ़ पीडियाट्रिक्स, बुखार रिपोर्ट (AAFP सारांश): पैरासिटामोल हर 4–6 घंटे, आइबुप्रोफेन हर 6–8 घंटे",
+  },
+  url: "https://www.aafp.org/pubs/afp/issues/2012/0301/p518.html",
+};
+
+/** Sources for the minimum gap; the app uses the shortest gap each source allows. */
+const GAP_SOURCES: Record<string, Source[]> = {
+  paracetamol: [AAP_FEVER, SOURCES.paracetamol[1]],
+  ibuprofen: [AAP_FEVER],
+  cetirizine: SOURCES.cetirizine,
+  levocetirizine: SOURCES.levocetirizine,
+};
+
+const GAP_HOURS = { paracetamol: 4, ibuprofen: 6 } as const;
+
 // Weight-based limits never go above the adult maximum (calculator.py).
 const WEIGHT_RULES = {
   paracetamol: { single: 15, day: 60, adultSingle: 1000, adultDay: 4000 },
@@ -74,10 +93,19 @@ function mg(n: number): string {
   return String(Math.round(n * 10) / 10);
 }
 
+interface Section {
+  name: string;
+  kind: "amount" | "gap";
+  lines: Line[];
+}
+
 interface Line {
   label: string;
   value: string;
+  /** Over the limit: shown in red with "more than the limit". */
   over?: boolean;
+  /** The line that broke the rule, shown in red without a suffix. */
+  emph?: boolean;
 }
 
 function weightLines(
@@ -141,25 +169,71 @@ function antihistamineLines(name: string, evaluation: EvaluateResponse, lang: La
   return lines;
 }
 
+function hoursText(h: number, lang: LanguageCode): string {
+  const total = Math.max(0, Math.round(h * 60));
+  const hh = Math.floor(total / 60);
+  const mm = total % 60;
+  if (lang === "hi") {
+    const t = [hh ? `${hh} घंटे` : "", mm ? `${mm} मिनट` : ""].filter(Boolean).join(" ");
+    return t ? `${t} पहले` : "अभी-अभी";
+  }
+  const t = [hh ? `${hh} h` : "", mm ? `${mm} min` : ""].filter(Boolean).join(" ");
+  return t ? `${t} ago` : "just now";
+}
+
+function gapLines(name: string, evaluation: EvaluateResponse, lang: LanguageCode): Line[] {
+  const pk = evaluation.pkSummary;
+  let since: number | null = null;
+  let gap: number | null = null;
+  if (name === "paracetamol" && pk.pcmSingleMgPerKg > 0) {
+    since = pk.hoursSinceLastPcm;
+    gap = GAP_HOURS.paracetamol;
+  } else if (name === "ibuprofen" && pk.ibuSingleMgPerKg > 0) {
+    since = pk.hoursSinceLastIbu;
+    gap = GAP_HOURS.ibuprofen;
+  } else {
+    const ah = pk.antihistamines?.[name];
+    if (ah && ah.singleMg > 0) {
+      since = ah.hoursSinceLast;
+      gap = ah.minGapHours;
+    }
+  }
+  if (since === null || gap === null || !(since < gap)) return [];
+  const now = Date.now();
+  const drug = prettyIngredient(name, lang);
+  return [
+    {
+      label: tr(lang, `Last dose with ${drug}`, `${drug} वाली पिछली खुराक`),
+      value: `${hoursText(since, lang)} (${clockTime(now - since * 3600_000, lang)})`,
+      emph: true,
+    },
+    { label: tr(lang, "Minimum gap between doses", "दो खुराकों के बीच कम से कम अंतर"), value: tr(lang, `${gap} hours`, `${gap} घंटे`) },
+    { label: tr(lang, "Can be given from", "इस समय से दे सकते हैं"), value: clockTime(now + (gap - since) * 3600_000, lang) },
+  ];
+}
+
 /**
- * "How was this checked?": shown only when a dose is refused as too much. It lays out the
- * child's weight and age, the limit, this dose, and the published source of the limit.
+ * "How was this checked?": shown when a dose is refused as too much or too soon. It lays out
+ * the child's weight and age, the limit or the minimum gap, and the published source.
  */
 export function DoseMath({ evaluation }: { evaluation: EvaluateResponse }) {
   const [open, setOpen] = useState(false);
   const lang: LanguageCode = evaluation.language === "hi" ? "hi" : "en";
-  if (evaluation.verdict !== "DENY" || !evaluation.reasonCodes.some((c) => (OVERDOSE_REASONS as readonly string[]).includes(c))) {
-    return null;
-  }
+  const has = (codes: readonly string[]) => evaluation.reasonCodes.some((c) => codes.includes(c));
+  if (evaluation.verdict !== "DENY" || !(has(OVERDOSE_REASONS) || has(TOO_SOON_REASONS))) return null;
   const pk = evaluation.pkSummary;
-  const sections = (
-    [
-      ["paracetamol", weightLines("paracetamol", evaluation, lang)],
-      ["ibuprofen", weightLines("ibuprofen", evaluation, lang)],
-      ["cetirizine", antihistamineLines("cetirizine", evaluation, lang)],
-      ["levocetirizine", antihistamineLines("levocetirizine", evaluation, lang)],
-    ] as [string, Line[]][]
-  ).filter(([, lines]) => lines.some((l) => l.over));
+  const names = ["paracetamol", "ibuprofen", "cetirizine", "levocetirizine"];
+  const amountSections: Section[] = has(OVERDOSE_REASONS)
+    ? names.map((n) => ({
+        name: n,
+        kind: "amount" as const,
+        lines: n === "paracetamol" || n === "ibuprofen" ? weightLines(n, evaluation, lang) : antihistamineLines(n, evaluation, lang),
+      }))
+    : [];
+  const gapSections: Section[] = has(TOO_SOON_REASONS)
+    ? names.map((n) => ({ name: n, kind: "gap" as const, lines: gapLines(n, evaluation, lang) }))
+    : [];
+  const sections = [...amountSections, ...gapSections].filter((sec) => sec.lines.some((l) => l.over || l.emph));
   if (sections.length === 0) return null;
 
   return (
@@ -182,13 +256,22 @@ export function DoseMath({ evaluation }: { evaluation: EvaluateResponse }) {
             {tr(lang, "Your child", "आपका बच्चा")}: <strong className="text-slate-100">{pk.childWeightKg} {tr(lang, "kg", "किलो")}</strong>,{" "}
             <strong className="text-slate-100">{formatAge(pk.childAgeMonths, lang)}</strong>
           </p>
-          {sections.map(([name, lines]) => (
-            <div key={name} className="space-y-1.5">
+          {sections.map(({ name, kind, lines }) => (
+            <div key={`${kind}-${name}`} className="space-y-1.5">
+              {kind === "gap" && (
+                <p className="text-slate-300">
+                  {tr(
+                    lang,
+                    `Too soon for ${prettyIngredient(name, lang)}. Each dose stays in the body for hours; waiting at least this long stops it building up to too much.`,
+                    `${prettyIngredient(name, lang)} के लिए अभी जल्दी है। हर खुराक कई घंटे शरीर में रहती है; कम से कम इतना इंतज़ार करने से दवा ज़्यादा जमा नहीं होती।`
+                  )}
+                </p>
+              )}
               <dl className="space-y-1">
                 {lines.map((l) => (
                   <div key={l.label} className="flex flex-wrap justify-between gap-x-3">
                     <dt className="text-slate-400">{l.label}</dt>
-                    <dd className={l.over ? "font-semibold text-rose-300" : "text-slate-100"}>
+                    <dd className={l.over || l.emph ? "font-semibold text-rose-300" : "text-slate-100"}>
                       {l.value}
                       {l.over ? tr(lang, " — more than the limit", " — सीमा से ज़्यादा") : ""}
                     </dd>
@@ -198,7 +281,7 @@ export function DoseMath({ evaluation }: { evaluation: EvaluateResponse }) {
               <div className="text-[11px] text-slate-400">
                 {tr(lang, "Source", "स्रोत")}:
                 <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
-                  {(SOURCES[name] ?? []).map((s) => (
+                  {((kind === "gap" ? GAP_SOURCES : SOURCES)[name] ?? []).map((s) => (
                     <li key={s.url}>
                       <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-sky-300 underline underline-offset-2">
                         {s.name[lang]}
@@ -212,8 +295,8 @@ export function DoseMath({ evaluation }: { evaluation: EvaluateResponse }) {
           <p className="text-[11px] text-slate-500">
             {tr(
               lang,
-              "Where published limits differ, the app uses the stricter one. It is a double-check, not medical advice: ask a doctor or pharmacist before giving more.",
-              "जहाँ प्रकाशित सीमाएँ अलग हैं, ऐप ज़्यादा सख़्त सीमा लेता है। यह सिर्फ़ दोबारा जांच है, डॉक्टरी सलाह नहीं: ज़्यादा देने से पहले डॉक्टर या फार्मासिस्ट से पूछें।"
+              "Where published limits differ, the app uses the stricter one. It is a double-check, not medical advice: ask a doctor or pharmacist if you are unsure.",
+              "जहाँ प्रकाशित सीमाएँ अलग हैं, ऐप ज़्यादा सख़्त सीमा लेता है। यह सिर्फ़ दोबारा जांच है, डॉक्टरी सलाह नहीं: शक हो तो डॉक्टर या फार्मासिस्ट से पूछें।"
             )}
           </p>
         </div>
